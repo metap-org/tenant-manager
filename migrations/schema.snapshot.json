@@ -1,0 +1,133 @@
+{
+  "format": 1,
+  "tables": {
+    "tm.tm_tenants": {
+      "Table": "tm.tm_tenants",
+      "HasLegacyData": false,
+      "LegacySyncTriggers": null,
+      "Columns": {
+        "code": {
+          "SQLType": "varchar(120)",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "created_at": {
+          "SQLType": "timestamptz",
+          "Nullable": false,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "created_by": {
+          "SQLType": "uuid",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "deleted": {
+          "SQLType": "boolean",
+          "Nullable": false,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "id": {
+          "SQLType": "uuid",
+          "Nullable": false,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "name": {
+          "SQLType": "text",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
+          }
+        },
+        "state": {
+          "SQLType": "text",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
+          }
+        },
+        "status": {
+          "SQLType": "varchar(80)",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "tenant_id": {
+          "SQLType": "uuid",
+          "Nullable": false,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "updated_at": {
+          "SQLType": "timestamptz",
+          "Nullable": false,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "updated_by": {
+          "SQLType": "uuid",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        },
+        "version": {
+          "SQLType": "integer",
+          "Nullable": false,
+          "Origin": {
+            "Kind": 0,
+            "Backfilled": false
+          }
+        }
+      },
+      "Indexes": {
+        "idx_tm_tenants_state": {
+          "Expression": "\"state\"",
+          "Unique": false,
+          "Using": "",
+          "Valid": true,
+          "WhereClause": ""
+        },
+        "trgm_tm_tenants_name": {
+          "Expression": "\"name\" gin_trgm_ops",
+          "Unique": false,
+          "Using": "gin",
+          "Valid": true,
+          "WhereClause": ""
+        },
+        "uniq_tm_tenants_name": {
+          "Expression": "\"name\"",
+          "Unique": true,
+          "Using": "",
+          "Valid": true,
+          "WhereClause": "deleted = false"
+        }
+      },
+      "ForeignKeys": {},
+      "Uniques": {}
+    }
+  }
+}
