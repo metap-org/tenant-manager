@@ -29,5 +29,10 @@ It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`).
 - Never store a tenant's DSN or credential per tenant; the template is the one operator secret.
 - Tests: unit by default; anything touching Postgres carries `//go:build integration` and uses metap's
   `pkg/testkit` (`METAP_TEST_DATABASE_URL`, a role that may CREATE DATABASE). `go test -tags integration ./...`.
-- Not here yet: signup, support access, owner recovery, platform admin, and resolving the tenant from a header
-  or host at sign-in (they belong to roadmap 128 P2, with the identity changes in metap).
+- `signup/` self-service workspace creation, `resolve/` tenant from `X-Tenant-ID`/Host, `platform/` +
+  `platformactions.go` support sessions and owner recovery run inside a tenant's own database (through
+  `tenancy.Router.PoolFor`, never another tenant's), `entities/ledger.go` the platform's ledgers of those,
+  `bootstrap/` the `platform_admin` role. `routes.go` mounts the public routes.
+- A platform admin is an account of tenant-manager's own database with role `platform_admin`.
+- The router that serves tenant databases (`tenancy.NewRouter(pool, NewRegistryCache(registry.New(pool)), dsnStore)`)
+  is separate from the service's own `SingleDatabase` router; `cmd/tenant-manager` builds both.
