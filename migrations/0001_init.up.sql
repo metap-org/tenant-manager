@@ -2,9 +2,8 @@
 
 CREATE SCHEMA IF NOT EXISTS "tm";
 
-CREATE TABLE IF NOT EXISTS "tm"."tm_tenants" (
+CREATE TABLE IF NOT EXISTS "tm"."tm_owner_recoveries" (
 			 id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-			 tenant_id uuid NOT NULL,
 			 code varchar(120),
 			 status varchar(80),
 			 version integer NOT NULL DEFAULT 1,
@@ -14,6 +13,88 @@ CREATE TABLE IF NOT EXISTS "tm"."tm_tenants" (
 			 created_by uuid,
 			 updated_by uuid);
 
+CREATE TABLE IF NOT EXISTS "tm"."tm_support_sessions" (
+			 id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+			 code varchar(120),
+			 status varchar(80),
+			 version integer NOT NULL DEFAULT 1,
+			 deleted boolean NOT NULL DEFAULT false,
+			 created_at timestamptz NOT NULL DEFAULT now(),
+			 updated_at timestamptz NOT NULL DEFAULT now(),
+			 created_by uuid,
+			 updated_by uuid);
+
+CREATE TABLE IF NOT EXISTS "tm"."tm_tenants" (
+			 id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+			 code varchar(120),
+			 status varchar(80),
+			 version integer NOT NULL DEFAULT 1,
+			 deleted boolean NOT NULL DEFAULT false,
+			 created_at timestamptz NOT NULL DEFAULT now(),
+			 updated_at timestamptz NOT NULL DEFAULT now(),
+			 created_by uuid,
+			 updated_by uuid);
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "code" varchar(120);
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "created_at" timestamptz;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "created_by" uuid;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "deleted" boolean;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "effectiveAt" timestamptz;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "id" uuid;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "newOwnerMember" uuid;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "reason" text;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "requestedBy" text;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "state" text;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "status" varchar(80);
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "tenantRef" uuid;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "updated_by" uuid;
+
+ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "version" integer;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "code" varchar(120);
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "created_at" timestamptz;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "created_by" uuid;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "deleted" boolean;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "expiresAt" timestamptz;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "grantId" uuid;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "id" uuid;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "memberId" uuid;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "role" text;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "startedBy" text;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "status" varchar(80);
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "tenantRef" uuid;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "updated_by" uuid;
+
+ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "version" integer;
+
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "code" varchar(120);
 
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "created_at" timestamptz;
@@ -21,6 +102,8 @@ ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "created_at" timestamptz;
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "created_by" uuid;
 
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "deleted" boolean;
+
+ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "hostname" text;
 
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "id" uuid;
 
@@ -30,16 +113,32 @@ ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "state" text;
 
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "status" varchar(80);
 
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "tenant_id" uuid;
-
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz;
 
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "updated_by" uuid;
 
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "version" integer;
 
+CREATE INDEX IF NOT EXISTS "idx_tm_owner_recoveries_effectiveAt" ON "tm"."tm_owner_recoveries" ("effectiveAt");
+
+CREATE INDEX IF NOT EXISTS "idx_tm_owner_recoveries_state" ON "tm"."tm_owner_recoveries" ("state");
+
+CREATE INDEX IF NOT EXISTS "idx_tm_owner_recoveries_tenantRef" ON "tm"."tm_owner_recoveries" ("tenantRef");
+
+CREATE INDEX IF NOT EXISTS "trgm_tm_owner_recoveries_requestedBy" ON "tm"."tm_owner_recoveries" USING gin ("requestedBy" gin_trgm_ops);
+
+CREATE INDEX IF NOT EXISTS "idx_tm_support_sessions_expiresAt" ON "tm"."tm_support_sessions" ("expiresAt");
+
+CREATE INDEX IF NOT EXISTS "idx_tm_support_sessions_tenantRef" ON "tm"."tm_support_sessions" ("tenantRef");
+
+CREATE INDEX IF NOT EXISTS "trgm_tm_support_sessions_startedBy" ON "tm"."tm_support_sessions" USING gin ("startedBy" gin_trgm_ops);
+
 CREATE INDEX IF NOT EXISTS "idx_tm_tenants_state" ON "tm"."tm_tenants" ("state");
 
+CREATE INDEX IF NOT EXISTS "trgm_tm_tenants_hostname" ON "tm"."tm_tenants" USING gin ("hostname" gin_trgm_ops);
+
 CREATE INDEX IF NOT EXISTS "trgm_tm_tenants_name" ON "tm"."tm_tenants" USING gin ("name" gin_trgm_ops);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uniq_tm_tenants_hostname" ON "tm"."tm_tenants" ("hostname") WHERE deleted = false;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "uniq_tm_tenants_name" ON "tm"."tm_tenants" ("name") WHERE deleted = false;
