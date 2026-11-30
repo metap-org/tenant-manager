@@ -1,0 +1,33 @@
+# CLAUDE.md
+
+Guidance for Claude Code in this repository. Respond in Vietnamese; docs (`README.md`, `docs/`) are in
+Vietnamese, code, comments and commit messages in English.
+
+## What this is
+
+tenant-manager owns tenants for products built on `../metap` (roadmap 128 in `../metap-docs`): which tenants
+exist, their state, and the one database each has. metap itself has no tenancy of its own beyond a
+`tenancy.Router` that resolves a tenant id through a registry; this repository supplies that registry.
+
+It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`). Its Go module `replace`s
+`github.com/metap-org/metap => ../metap`, so metap must be checked out next to it.
+
+## Layout
+
+- `entities/` the `tm.tenants` entity (name, state) and its `provision` action.
+- `registry/` `tenancy.TenantRegistry` over the tenants table: an unknown tenant is refused (deleted), never
+  served from the shared database.
+- `dsn/` a `secrets.Store` resolving a tenant database's DSN from one operator template; the database name is
+  derived from the tenant id (`provision.DatabaseName`) and nothing stored can change it.
+- `provision/` creates and drops a tenant database, migrates it (metap platform migrations, then a product's).
+- `actions.go` the provision action. `cmd/tenant-manager` the binary. `migrations/` this service's own tables
+  (`go run ./cmd/tenant-manager migrate generate <name>`).
+
+## Rules
+
+- A database is dropped only by an explicit `Provisioner.Drop`, never as a side effect.
+- Never store a tenant's DSN or credential per tenant; the template is the one operator secret.
+- Tests: unit by default; anything touching Postgres carries `//go:build integration` and uses metap's
+  `pkg/testkit` (`METAP_TEST_DATABASE_URL`, a role that may CREATE DATABASE). `go test -tags integration ./...`.
+- Not here yet: signup, support access, owner recovery, platform admin, and resolving the tenant from a header
+  or host at sign-in (they belong to roadmap 128 P2, with the identity changes in metap).
