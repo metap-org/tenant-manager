@@ -25,12 +25,21 @@ type Provisioning interface {
 
 var _ Provisioning = (*provision.Provisioner)(nil)
 
-// RegisterActions registers the actions the tenant entity declares.
-func RegisterActions(p Provisioning) func(*web.State, *crud.ActionRegistry) error {
+// RegisterActions registers the actions the tenant entity declares: provision, and (when platform is not
+// nil) the platform admin's actions inside a tenant's database. directory finds the caller's address.
+func RegisterActions(p Provisioning, platform ...PlatformActions) func(*web.State, *crud.ActionRegistry) error {
 	return func(state *web.State, reg *crud.ActionRegistry) error {
 		deps := state.ActionDeps()
 		deps.Records = state.Crud
-		return Provision(p).Register(reg, deps)
+		if err := Provision(p).Register(reg, deps); err != nil {
+			return err
+		}
+		for _, pa := range platform {
+			if err := pa.Register(reg, deps); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 }
 

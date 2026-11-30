@@ -51,7 +51,26 @@ go test -tags integration ./...    # cần Postgres, role được CREATE DATABA
 
 metap phải được checkout cạnh repo này (`../metap`).
 
+## Signup, resolve tenant, platform admin (bước 4 của roadmap 128)
+
+Những việc cần làm **ngoài** DB của tenant nằm ở đây. Hiệu ứng thật (tài khoản, grant, owner) vẫn nằm trong DB của
+tenant, qua pool `tenancy.Router.PoolFor` của chính tenant đó; không bao giờ chạm tenant khác.
+
+| Gói / file | Việc |
+|---|---|
+| `signup` | `POST /signup/request` (luôn 202, không lộ địa chỉ đã có hay chưa) và `POST /signup/verify`. Xác nhận link: tạo dòng `tm.tenants`, tạo DB `tenant_<id>`, kích hoạt, rồi tạo tài khoản admin đầu tiên **trong DB của tenant** (role `admin`, là owner). Lỗi giữa chừng: tenant bị đánh dấu `deleted` (tên được trả lại), link được đặt lại để thử lại; DB đã tạo dở không bị tự xoá |
+| `resolve` | `GET /tenant/resolve`: tìm tenant từ header `X-Tenant-ID` (ưu tiên) hoặc `Host` (cột `hostname` của tenant). Chỉ tenant `active` resolve được; lạ hoặc không hoạt động thì 404, không bao giờ rơi về mặc định. Đây là gợi ý định tuyến, không phải quyền: đăng nhập vẫn cần mật khẩu của tài khoản trong DB tenant đó |
+| `platform` + `platformactions.go` | action trên `tm.tenants` dành cho `platform_admin`: `startSupportSession` (service account `Support: <email>` + API key, theo grant tenant admin đã cấp, tối đa 8 giờ), `requestOwnerRecovery`, `completeOwnerRecovery` (sau 72 giờ), `cancelOwnerRecovery`. Tenant không `active` bị từ chối (409) |
+| `entities/ledger.go` | `tm.support_sessions`, `tm.owner_recoveries`: sổ của nền tảng về những gì platform admin đã làm trong tenant, chỉ do action ghi |
+| `bootstrap` | role `platform_admin` và quyền của nó trên `tm.*` |
+
+Platform admin là **tài khoản trong DB của chính tenant-manager** (tenant `00000000-...`), có role `platform_admin`; tạo tài
+khoản đầu tiên bằng `BOOTSTRAP_FILE` như mọi service metap. Tenant admin cấp/thu hồi support grant và huỷ owner recovery
+ngay trong tenant của mình (đã có sẵn ở metap), nên không lặp lại ở đây.
+
 ## Chưa làm
 
-Signup, support access, owner recovery, platform admin, và tách tenant từ header hay host lúc đăng nhập: các phần này
-gắn với danh tính và thuộc P2 của roadmap 128.
+- Đăng nhập thật dùng `tenant/resolve`: sản phẩm tự gọi nó rồi gửi `tenantId` lên `/auth/login` của mình; chưa có
+  middleware dựng sẵn.
+- Dọn DB mồ côi sau một signup lỗi giữa chừng; hết hạn tự động của phiên support khi grant bị thu hồi.
+- Xem `docs/NEEDS-FROM-METAP.md` cho những gì cần metap thay đổi.

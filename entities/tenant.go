@@ -13,12 +13,28 @@ const Tenants = "tm.tenants"
 
 // Field names, declared once.
 const (
-	FieldName  = "name"
-	FieldState = "state"
+	FieldName     = "name"
+	FieldState    = "state"
+	FieldHostname = "hostname"
 )
 
-// ActionProvision creates the tenant's database and makes the tenant active.
-const ActionProvision = "provision"
+// RolePlatformAdmin is the role of the people who run the platform. They are accounts of tenant-manager's
+// own database (the platform tenant, uuid.Nil); a tenant's admin is never one.
+const RolePlatformAdmin = "platform_admin"
+
+// Actions of a tenant. provision is for the tenant's own admin of the platform; the rest act inside the
+// tenant's database on behalf of a platform admin.
+const (
+	// ActionProvision creates the tenant's database and makes the tenant active.
+	ActionProvision = "provision"
+	// ActionStartSupportSession opens a support session under the tenant admin's active grant.
+	ActionStartSupportSession = "startSupportSession"
+	// ActionRequestOwnerRecovery, ActionCompleteOwnerRecovery and ActionCancelOwnerRecovery hand a
+	// tenant's ownership to someone else after a waiting period.
+	ActionRequestOwnerRecovery  = "requestOwnerRecovery"
+	ActionCompleteOwnerRecovery = "completeOwnerRecovery"
+	ActionCancelOwnerRecovery   = "cancelOwnerRecovery"
+)
 
 // The states of a tenant. A tenant's database is always named from its id (see provision.DatabaseName), so
 // nothing stored here can point a tenant at another tenant's database.
@@ -37,17 +53,20 @@ var TableName = reconciler.QualifiedTableNameIn(Tenants, "tm")
 func TenantEntity() metadata.EntityDefinition {
 	name := metadata.NewField(FieldName, "Name", metadata.KindString).Require().Sort().Search()
 	name.Unique = metadata.Ptr(true)
+	hostname := metadata.NewField(FieldHostname, "Hostname", metadata.KindString).Index().Search()
+	hostname.Unique = metadata.Ptr(true)
 	return metadata.EntityDefinition{
 		Name:      Tenants,
 		Label:     "Tenant",
 		TableName: TableName,
 		Fields: []metadata.EntityField{
 			name,
+			hostname,
 			metadata.EnumField(FieldState, "State", StateProvisioning, StateActive, StateSuspended, StateDeleted).Require().Index(),
 		},
 		ListViews: []metadata.EntityListView{{
 			Name: "default", Label: "Default",
-			Fields:      []string{FieldName, FieldState},
+			Fields:      []string{FieldName, FieldHostname, FieldState},
 			Filters:     []string{FieldState},
 			DefaultSort: metadata.Ptr(FieldName),
 			MaxLimit:    100,
@@ -55,8 +74,17 @@ func TenantEntity() metadata.EntityDefinition {
 		Audit: &metadata.EntityAuditConfig{Enabled: true},
 		Actions: []metadata.EntityAction{
 			{Name: ActionProvision, Label: "Provision", Description: "Create the tenant's database and activate the tenant.", Scope: metadata.ActionScopeRecord, Roles: []string{permission.RoleAdmin}},
+			platformAction(ActionStartSupportSession, "Start support session", "Open a support session in the tenant under its admin's active support grant."),
+			platformAction(ActionRequestOwnerRecovery, "Request owner recovery", "Ask to hand the tenant's ownership to another member; it completes after a waiting period."),
+			platformAction(ActionCompleteOwnerRecovery, "Complete owner recovery", "Hand the ownership over once the waiting period has passed."),
+			platformAction(ActionCancelOwnerRecovery, "Cancel owner recovery", "Cancel the pending recovery."),
 		},
 	}
 }
 
 func init() { metadata.SubmitEntity(TenantEntity) }
+
+func platformAction(name, label, description string) metadata.EntityAction {
+	return metadata.EntityAction{Name: name, Label: label, Description: description,
+		Scope: metadata.ActionScopeRecord, Roles: []string{RolePlatformAdmin}}
+}

@@ -13,21 +13,34 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
+	"sync"
+
+	"github.com/google/uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/app"
+	"github.com/metap-org/metap/pkg/auth/identity"
 	"github.com/metap-org/metap/pkg/config"
 	"github.com/metap-org/metap/pkg/crud"
 	dbmigrate "github.com/metap-org/metap/pkg/db/migrate"
+	"github.com/metap-org/metap/pkg/kit/standard"
+	"github.com/metap-org/metap/pkg/tenancy"
 	"github.com/metap-org/metap/pkg/web"
 
 	tenantmanager "github.com/metap-org/tenant-manager"
 	"github.com/metap-org/tenant-manager/dsn"
 	"github.com/metap-org/tenant-manager/migrations"
+	"github.com/metap-org/tenant-manager/platform"
 	"github.com/metap-org/tenant-manager/provision"
+	"github.com/metap-org/tenant-manager/registry"
+	"github.com/metap-org/tenant-manager/resolve"
+	"github.com/metap-org/tenant-manager/signup"
 
+	_ "github.com/metap-org/tenant-manager/bootstrap"
 	_ "github.com/metap-org/tenant-manager/entities"
 )
 
@@ -37,6 +50,16 @@ func main() {
 }
 
 func options() app.Options {
+	// The provisioner and the tenants' router are built once, on first use, and shared by the actions and the routes.
+	var (
+		once sync.Once
+		w    *wiring
+		werr error
+	)
+	get := func(state *web.State) (*wiring, error) {
+		once.Do(func() { w, werr = wire(context.Background(), state) })
+		return w, werr
+	}
 	return app.Options{
 		Name:          "tenant-manager",
 		Migrations:    migrations.FS,
@@ -44,31 +67,74 @@ func options() app.Options {
 		// tenant-manager's own data lives in one database; the tenants it manages do not.
 		SingleDatabase: true,
 		Actions: func(state *web.State, reg *crud.ActionRegistry) error {
-			p, err := provisioner(context.Background())
+			w, err := get(state)
 			if err != nil {
 				return err
 			}
-			return tenantmanager.RegisterActions(p)(state, reg)
+			return tenantmanager.RegisterActions(w.provisioner, tenantmanager.PlatformActions{
+				Ops:       &platform.Service{Pool: w.router.PoolFor},
+				Directory: w.directory(state),
+				Notify:    tenantmanager.Notifier{Mailer: state.Mailer},
+			})(state, reg)
+		},
+		Routes: func(r *web.Router, state *web.State) {
+			w, err := get(state)
+			if err != nil {
+				slog.Error("tenant-manager: wiring the routes", standard.LogError, err)
+				os.Exit(1)
+			}
+			tenantmanager.Routes(&signup.Service{Pool: state.Pool, Provisioner: w.provisioner, TenantPool: w.router.PoolFor, Mailer: state.Mailer},
+				resolve.New(state.Pool))(r, state)
 		},
 	}
 }
 
-func provisioner(ctx context.Context) (*provision.Provisioner, error) {
+// wiring is what the actions and routes share.
+type wiring struct {
+	provisioner *provision.Provisioner
+	router      *tenancy.Router // routes a tenant id to that tenant's own database
+}
+
+func wire(ctx context.Context, state *web.State) (*wiring, error) {
+	p, store, err := provisioner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	router := tenancy.NewRouter(state.Pool, tenancy.NewRegistryCache(registry.New(state.Pool)), store)
+	return &wiring{provisioner: p, router: router}, nil
+}
+
+// directory finds the caller's address among tenant-manager's own accounts.
+func (w *wiring) directory(state *web.State) tenantmanager.Directory {
+	return func(ctx context.Context, u *action.Unit) (string, error) {
+		id, err := uuid.Parse(u.RC.UserID)
+		if err != nil {
+			return "", err
+		}
+		m, err := identity.GetMember(ctx, state.Pool, u.Tenant, id)
+		if err != nil {
+			return "", err
+		}
+		return m.Email, nil
+	}
+}
+
+func provisioner(ctx context.Context) (*provision.Provisioner, *dsn.Store, error) {
 	adminURL, template := os.Getenv("TENANT_ADMIN_DATABASE_URL"), os.Getenv("TENANT_DSN_TEMPLATE")
 	if adminURL == "" || template == "" {
-		return nil, fmt.Errorf("TENANT_ADMIN_DATABASE_URL and TENANT_DSN_TEMPLATE are required")
+		return nil, nil, fmt.Errorf("TENANT_ADMIN_DATABASE_URL and TENANT_DSN_TEMPLATE are required")
 	}
 	admin, err := pgxpool.New(ctx, adminURL)
 	if err != nil {
-		return nil, fmt.Errorf("connecting with TENANT_ADMIN_DATABASE_URL: %w", err)
+		return nil, nil, fmt.Errorf("connecting with TENANT_ADMIN_DATABASE_URL: %w", err)
 	}
 	store, err := dsn.NewStore(template, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	product := dbmigrate.Product{Name: os.Getenv("PRODUCT_NAME")}
 	if dir := os.Getenv("PRODUCT_MIGRATIONS_DIR"); dir != "" {
 		product.FS = os.DirFS(dir)
 	}
-	return &provision.Provisioner{Admin: admin, DSN: store.For, Migrate: provision.ProductMigrations(product)}, nil
+	return &provision.Provisioner{Admin: admin, DSN: store.For, Migrate: provision.ProductMigrations(product)}, store, nil
 }
