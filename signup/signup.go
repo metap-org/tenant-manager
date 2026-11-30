@@ -17,9 +17,8 @@ import (
 
 	"github.com/metap-org/metap/pkg/auth/identity"
 	"github.com/metap-org/metap/pkg/auth/mail"
+	"github.com/metap-org/metap/pkg/auth/workspace"
 	"github.com/metap-org/metap/pkg/kit/standard"
-	"github.com/metap-org/metap/pkg/permission"
-	"github.com/metap-org/metap/pkg/permission/rolestore"
 
 	"github.com/metap-org/tenant-manager/entities"
 )
@@ -141,25 +140,17 @@ func (s *Service) build(ctx context.Context, su *identity.Signup) (*Registered, 
 }
 
 // firstAdmin creates the person's account in the tenant's own database with the admin role and makes them
-// the owner, all or nothing.
+// the owner, all or nothing (metap's workspace.CreateFirstAdmin is the one definition of those steps).
 func (s *Service) firstAdmin(ctx context.Context, pool *pgxpool.Pool, tenant uuid.UUID, su *identity.Signup) (*identity.Member, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	m, _, err := identity.AddMember(ctx, tx, identity.NewMember{TenantID: tenant, Email: su.Email,
-		DisplayName: su.DisplayName, PasswordHash: su.PasswordHash})
+	m, err := workspace.CreateFirstAdmin(ctx, tx, tenant, identity.NewMember{
+		Email: su.Email, DisplayName: su.DisplayName, PasswordHash: su.PasswordHash,
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := rolestore.EnsureBuiltinRoles(ctx, tx, tenant); err != nil {
-		return nil, err
-	}
-	if err := rolestore.AssignRole(ctx, tx, tenant, m.ID, permission.RoleAdmin, nil); err != nil {
-		return nil, err
-	}
-	if err := identity.SetOwner(ctx, tx, tenant, m.ID); err != nil {
 		return nil, err
 	}
 	return m, tx.Commit(ctx)
