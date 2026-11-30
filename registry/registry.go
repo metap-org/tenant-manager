@@ -1,5 +1,5 @@
 // Package registry is the tenant registry a product plugs into metap's tenancy.Router
-// (tenancy.NewRouter(pool, tenancy.NewRegistryCache(registry), store)): it answers, for a tenant
+// (tenancy.NewRouterForRegistry(pool, registry, store)): it answers, for a tenant
 // id, whether the tenant may be served and which database holds its data.
 package registry
 

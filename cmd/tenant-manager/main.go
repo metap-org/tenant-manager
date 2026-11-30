@@ -100,7 +100,7 @@ func wire(ctx context.Context, state *web.State) (*wiring, error) {
 	if err != nil {
 		return nil, err
 	}
-	router := tenancy.NewRouter(state.Pool, tenancy.NewRegistryCache(registry.New(state.Pool)), store)
+	router := tenancy.NewRouterForRegistry(state.Pool, registry.New(state.Pool), store)
 	return &wiring{provisioner: p, router: router}, nil
 }
 
