@@ -3,3 +3,9 @@
 
 -- DELETES DATA: the table and every row in it.
 DROP TABLE IF EXISTS "tm"."tm_tenants";
+
+-- DELETES DATA: the table and every row in it.
+DROP TABLE IF EXISTS "tm"."tm_support_sessions";
+
+-- DELETES DATA: the table and every row in it.
+DROP TABLE IF EXISTS "tm"."tm_owner_recoveries";

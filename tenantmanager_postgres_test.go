@@ -58,8 +58,8 @@ func (w *world) addTenant(t *testing.T, state string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	_, err := w.pool.Exec(context.Background(),
-		fmt.Sprintf(`INSERT INTO %s (id, tenant_id, name, state) VALUES ($1, $2, $3, $4)`, entities.TableName),
-		id, uuid.Nil, "t-"+id.String(), state)
+		fmt.Sprintf(`INSERT INTO %s (id, name, state) VALUES ($1, $2, $3)`, entities.TableName),
+		id, "t-"+id.String(), state)
 	require.NoError(t, err)
 	return id
 }

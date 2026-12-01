@@ -157,8 +157,8 @@ func (s *Service) firstAdmin(ctx context.Context, pool *pgxpool.Pool, tenant uui
 }
 
 func (s *Service) insertTenant(ctx context.Context, id uuid.UUID, name string) error {
-	_, err := s.Pool.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (id, tenant_id, name, state) VALUES ($1, $2, $3, $4)`, entities.TableName),
-		id, uuid.Nil, name, entities.StateProvisioning)
+	_, err := s.Pool.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (id, name, state) VALUES ($1, $2, $3)`, entities.TableName),
+		id, name, entities.StateProvisioning)
 	var pe interface{ SQLState() string }
 	if errors.As(err, &pe) && pe.SQLState() == "23505" {
 		return ErrNameTaken
