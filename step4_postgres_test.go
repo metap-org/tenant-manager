@@ -59,7 +59,7 @@ func TestSignupBuildsATenantItsDatabaseAndItsFirstAdmin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, out.MemberID, owner)
 	var n int
-	require.NoError(t, w.pool.QueryRow(ctx, `SELECT count(*) FROM metadata.users WHERE lower(email) = 'ann@acme.io'`).Scan(&n))
+	require.NoError(t, w.pool.QueryRow(ctx, `SELECT count(*) FROM meta_users WHERE lower(email) = 'ann@acme.io'`).Scan(&n))
 	assert.Zero(t, n, "nothing of the person is in tenant-manager's database")
 }
 

@@ -91,7 +91,7 @@ func TestEachTenantIsServedFromItsOwnDatabase(t *testing.T) {
 	pool, err := w.router.PoolFor(ctx, a)
 	require.NoError(t, err)
 	var has bool
-	require.NoError(t, pool.QueryRow(ctx, `SELECT to_regclass('metadata.users') IS NOT NULL`).Scan(&has))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT to_regclass('meta_users') IS NOT NULL`).Scan(&has))
 	assert.True(t, has)
 }
 

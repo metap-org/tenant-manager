@@ -1,6 +1,6 @@
 // Package platform is what a platform admin does inside a tenant's own database: open a support session
 // under the grant the tenant's admin gave, and hand the tenant's ownership to someone else after a waiting
-// period. The tables are metap's (metadata.support_grants, metadata.owner_recoveries ...) in the tenant's
+// period. The tables are metap's (meta_support_grants, meta_owner_recoveries ...) in the tenant's
 // database; this package only reaches them through the tenant's pool. It touches no other tenant.
 package platform
 

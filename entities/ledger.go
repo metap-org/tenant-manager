@@ -6,7 +6,7 @@ import (
 )
 
 // The platform's own record of what its admins did inside tenants. The effect itself lives in the
-// tenant's database (metadata.support_grants, metadata.owner_recoveries); these rows let the platform
+// tenant's database (meta_support_grants, meta_owner_recoveries); these rows let the platform
 // list and audit it without opening every tenant database. They are written by actions only.
 const (
 	SupportSessions = "tm.support_sessions"
