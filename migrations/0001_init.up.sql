@@ -35,17 +35,7 @@ CREATE TABLE IF NOT EXISTS "tm"."tm_tenants" (
 			 created_by uuid,
 			 updated_by uuid);
 
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "code" varchar(120);
-
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "created_at" timestamptz;
-
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "created_by" uuid;
-
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "deleted" boolean;
-
 ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "effectiveAt" timestamptz;
-
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "id" uuid;
 
 ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "newOwnerMember" uuid;
 
@@ -55,29 +45,11 @@ ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "requestedBy" te
 
 ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "state" text;
 
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "status" varchar(80);
-
 ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "tenantRef" uuid;
-
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz;
-
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "updated_by" uuid;
-
-ALTER TABLE "tm"."tm_owner_recoveries" ADD COLUMN IF NOT EXISTS "version" integer;
-
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "code" varchar(120);
-
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "created_at" timestamptz;
-
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "created_by" uuid;
-
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "deleted" boolean;
 
 ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "expiresAt" timestamptz;
 
 ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "grantId" uuid;
-
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "id" uuid;
 
 ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "memberId" uuid;
 
@@ -85,39 +57,13 @@ ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "role" text;
 
 ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "startedBy" text;
 
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "status" varchar(80);
-
 ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "tenantRef" uuid;
 
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz;
-
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "updated_by" uuid;
-
-ALTER TABLE "tm"."tm_support_sessions" ADD COLUMN IF NOT EXISTS "version" integer;
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "code" varchar(120);
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "created_at" timestamptz;
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "created_by" uuid;
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "deleted" boolean;
-
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "hostname" text;
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "id" uuid;
 
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "name" text;
 
 ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "state" text;
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "status" varchar(80);
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz;
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "updated_by" uuid;
-
-ALTER TABLE "tm"."tm_tenants" ADD COLUMN IF NOT EXISTS "version" integer;
 
 CREATE INDEX IF NOT EXISTS "idx_tm_owner_recoveries_effectiveAt" ON "tm"."tm_owner_recoveries" ("effectiveAt");
 
