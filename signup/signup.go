@@ -65,7 +65,7 @@ func (s *Service) Request(ctx context.Context, email, password, tenantName, disp
 		return err
 	}
 	now := s.now()
-	token, err := identity.CreateSignup(ctx, s.Pool, email, tenantName, displayName, password, now)
+	token, err := Create(ctx, s.Pool, email, tenantName, displayName, password, now)
 	if err != nil || token == "" {
 		return err
 	}
@@ -75,7 +75,7 @@ func (s *Service) Request(ctx context.Context, email, password, tenantName, disp
 	}
 	to, _ := identity.NormalizeEmail(email)
 	if err := s.Mailer.SendSignupVerification(ctx, mail.SignupVerification{To: to, TenantName: tenantName,
-		Link: s.Mailer.Link("/signup/verify", token), ExpiresAt: now.Add(identity.SignupTTL)}); err != nil {
+		Link: s.Mailer.Link("/signup/verify", token), ExpiresAt: now.Add(TTL)}); err != nil {
 		slog.Error("signup: sending the confirmation", standard.LogError, err)
 	}
 	return nil
@@ -93,13 +93,13 @@ type Registered struct {
 // (its name is free again) and the link is put back, so the person can try again; a database created
 // meanwhile is left for an operator to drop (this code never drops one).
 func (s *Service) Verify(ctx context.Context, token string) (*Registered, error) {
-	su, err := identity.ConsumeSignup(ctx, s.Pool, token, s.now())
+	su, err := consume(ctx, s.Pool, token, s.now())
 	if err != nil {
 		return nil, err
 	}
 	out, err := s.build(ctx, su)
 	if err != nil {
-		if rerr := identity.RestoreSignup(context.WithoutCancel(ctx), s.Pool, su); rerr != nil {
+		if rerr := restore(context.WithoutCancel(ctx), s.Pool, su); rerr != nil {
 			slog.Error("signup: putting the link back", standard.LogError, rerr)
 		}
 		return nil, err
@@ -107,7 +107,7 @@ func (s *Service) Verify(ctx context.Context, token string) (*Registered, error)
 	return out, nil
 }
 
-func (s *Service) build(ctx context.Context, su *identity.Signup) (*Registered, error) {
+func (s *Service) build(ctx context.Context, su *Pending) (*Registered, error) {
 	id := uuid.New()
 	if err := s.insertTenant(ctx, id, su.TenantName); err != nil {
 		return nil, err
@@ -141,7 +141,7 @@ func (s *Service) build(ctx context.Context, su *identity.Signup) (*Registered, 
 
 // firstAdmin creates the person's account in the tenant's own database with the admin role and makes them
 // the owner, all or nothing (metap's workspace.CreateFirstAdmin is the one definition of those steps).
-func (s *Service) firstAdmin(ctx context.Context, pool *pgxpool.Pool, tenant uuid.UUID, su *identity.Signup) (*identity.Member, error) {
+func (s *Service) firstAdmin(ctx context.Context, pool *pgxpool.Pool, tenant uuid.UUID, su *Pending) (*identity.Member, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return nil, err

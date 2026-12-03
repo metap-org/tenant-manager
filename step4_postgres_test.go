@@ -29,7 +29,7 @@ func (w *world) signups() *signup.Service {
 func (w *world) registerViaSignup(t *testing.T, email, password, name string) *signup.Registered {
 	t.Helper()
 	ctx := context.Background()
-	token, err := identity.CreateSignup(ctx, w.pool, email, name, "Ann", password, time.Now())
+	token, err := signup.Create(ctx, w.pool, email, name, "Ann", password, time.Now())
 	require.NoError(t, err)
 	out, err := w.signups().Verify(ctx, token)
 	require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestASignupWithATakenNameKeepsItsLink(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 	w.registerViaSignup(t, "ann@acme.io", "a-long-password", "Acme")
-	token, err := identity.CreateSignup(ctx, w.pool, "bob@acme.io", "Acme", "", "a-long-password", time.Now())
+	token, err := signup.Create(ctx, w.pool, "bob@acme.io", "Acme", "", "a-long-password", time.Now())
 	require.NoError(t, err)
 	_, err = w.signups().Verify(ctx, token)
 	assert.ErrorIs(t, err, signup.ErrNameTaken)
