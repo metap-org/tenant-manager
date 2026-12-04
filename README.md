@@ -11,7 +11,7 @@ vào `tenancy.NewRouter`; sản phẩm không cần tenant (như waap) không d�
 | Gói | Việc |
 |---|---|
 | `entities` | entity `tm.tenants` (tên, trạng thái `provisioning`/`active`/`suspended`/`deleted`) và action `provision` |
-| `registry` | `tenancy.TenantRegistry` đọc bảng trên. Tenant lạ bị từ chối, không rơi về DB dùng chung |
+| `registry` | `tenancy.TenantRegistry` đọc bảng trên. Tenant lạ bị từ chối, không rơi về DB dùng chung. Có thêm `List` (`tenancy.TenantLister`: tenant `active` và `suspended`, bỏ `provisioning`/`deleted` vì chưa có hoặc không còn DB), nên `BOOTSTRAP_TENANT_IDS=all` và audit drain của sản phẩm tự duyệt hết tenant |
 | `dsn` | `secrets.Store` trả DSN của DB tenant từ một template của người vận hành. Tên DB suy ra từ id tenant, không lưu |
 | `lifecycle` | phần workspace mà dịch vụ của tenant hỏi tenant-manager: lên lịch/huỷ xoá, tên, hostname (`tenancy.WorkspaceLifecycle`); `Handler` phục vụ qua `/lifecycle/*`, `Client` để sản phẩm cắm vào `app.Options.Lifecycle`; quét tenant quá hạn xoá |
 | `provision` | tạo và xoá DB tenant, chạy migration (platform của metap, rồi của sản phẩm) |
