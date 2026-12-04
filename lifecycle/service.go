@@ -1,0 +1,127 @@
+// Package lifecycle is what a tenant's own services ask tenant-manager about their workspace: schedule
+// or cancel its deletion, read its name, find the workspace behind a hostname. It implements metap's
+// tenancy.WorkspaceLifecycle twice: Service works on tenant-manager's database (and runs the purge sweep),
+// Client calls tenant-manager's /lifecycle routes from a product service.
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/metap-org/metap/pkg/kit/standard"
+	"github.com/metap-org/metap/pkg/tenancy"
+
+	"github.com/metap-org/tenant-manager/entities"
+	"github.com/metap-org/tenant-manager/resolve"
+)
+
+// ErrState: the tenant is not in a state that allows this (a deletion already scheduled, none to cancel,
+// the retention already run out, no such tenant).
+var ErrState = errors.New("the tenant is not in a state that allows this")
+
+// Service works on tenant-manager's own database.
+type Service struct {
+	Pool *pgxpool.Pool
+}
+
+var _ tenancy.WorkspaceLifecycle = (*Service)(nil)
+
+func (s *Service) table() string { return entities.TableName }
+
+// RequestDeletion suspends an active tenant and schedules its deletion for now+retention. A tenant with a
+// deletion already scheduled, or one that is not active, is refused (ErrState).
+func (s *Service) RequestDeletion(ctx context.Context, tenant uuid.UUID, now time.Time, retention time.Duration) error {
+	tag, err := s.Pool.Exec(ctx, fmt.Sprintf(
+		`UPDATE %s SET %q = $2, %q = $3, %q = $4, updated_at = now(), version = version + 1
+		 WHERE id = $1 AND deleted = false AND %q = $5 AND %q IS NULL`,
+		s.table(), entities.FieldState, entities.FieldDeletionRequestedAt, entities.FieldDeletionEffectiveAt,
+		entities.FieldState, entities.FieldDeletionEffectiveAt),
+		tenant, entities.StateSuspended, now, now.Add(retention), entities.StateActive)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrState
+	}
+	return nil
+}
+
+// CancelDeletion reopens a tenant whose deletion is scheduled and has not taken effect yet.
+func (s *Service) CancelDeletion(ctx context.Context, tenant uuid.UUID, now time.Time) error {
+	tag, err := s.Pool.Exec(ctx, fmt.Sprintf(
+		`UPDATE %s SET %q = $2, %q = NULL, %q = NULL, updated_at = now(), version = version + 1
+		 WHERE id = $1 AND deleted = false AND %q = $3 AND %q > $4`,
+		s.table(), entities.FieldState, entities.FieldDeletionRequestedAt, entities.FieldDeletionEffectiveAt,
+		entities.FieldState, entities.FieldDeletionEffectiveAt),
+		tenant, entities.StateActive, entities.StateSuspended, now)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrState
+	}
+	return nil
+}
+
+// Name is the tenant's name, "" when there is none.
+func (s *Service) Name(ctx context.Context, tenant uuid.UUID) string {
+	var name string
+	_ = s.Pool.QueryRow(ctx, fmt.Sprintf(`SELECT %q FROM %s WHERE id = $1 AND deleted = false`,
+		entities.FieldName, s.table()), tenant).Scan(&name)
+	return name
+}
+
+// TenantForHostname is the active tenant answering on host.
+func (s *Service) TenantForHostname(ctx context.Context, host string) (uuid.UUID, bool, error) {
+	id, err := resolve.New(s.Pool).Resolve(ctx, host, "")
+	if errors.Is(err, resolve.ErrUnknown) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return id, true, nil
+}
+
+// PurgeDue marks deleted every suspended tenant whose retention has run out and returns their ids. It
+// changes the registry state only (the router refuses a deleted tenant for good); dropping a tenant's
+// database is a separate, deliberate step (provision.Drop).
+func (s *Service) PurgeDue(ctx context.Context, now time.Time) ([]uuid.UUID, error) {
+	rows, err := s.Pool.Query(ctx, fmt.Sprintf(
+		`UPDATE %s SET %q = $2, deleted = true, updated_at = now(), version = version + 1
+		 WHERE deleted = false AND %q = $3 AND %q IS NOT NULL AND %q <= $1 RETURNING id`,
+		s.table(), entities.FieldState, entities.FieldState, entities.FieldDeletionEffectiveAt, entities.FieldDeletionEffectiveAt),
+		now, entities.StateDeleted, entities.StateSuspended)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+// RunPurge sweeps once at start and then every interval until ctx ends.
+func (s *Service) RunPurge(ctx context.Context, interval time.Duration) {
+	slog.Info("tenant deletion sweep running", "interval_secs", int(interval.Seconds()))
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		ids, err := s.PurgeDue(ctx, time.Now())
+		if err != nil && ctx.Err() == nil {
+			slog.Error("tenant deletion sweep failed", standard.LogError, err)
+		}
+		for _, id := range ids {
+			slog.Info("tenant deleted: retention ran out", "tenant_id", id)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/metap-org/metap/pkg/kit/errcode"
 	"github.com/metap-org/metap/pkg/web"
 
+	"github.com/metap-org/tenant-manager/lifecycle"
 	"github.com/metap-org/tenant-manager/resolve"
 	"github.com/metap-org/tenant-manager/signup"
 )
@@ -19,8 +20,14 @@ import (
 //	POST /signup/request  {email, password, tenantName, displayName}   always 202 (never says if the address is known)
 //	POST /signup/verify   {token}                                      201 {tenantId, memberId, email}
 //	GET  /tenant/resolve  Host or X-Tenant-ID                          200 {tenantId}, 404 for an unknown or inactive tenant
-func Routes(signups *signup.Service, resolver *resolve.Resolver) web.Mount {
+//
+// With a non-empty lifecycleSecret, /lifecycle/* (package lifecycle) is also served, each request authenticated
+// by that shared secret rather than by a session.
+func Routes(signups *signup.Service, resolver *resolve.Resolver, lifecycleSvc *lifecycle.Service, lifecycleSecret string) web.Mount {
 	return func(r *web.Router, state *web.State) {
+		if lifecycleSecret != "" {
+			web.SelfAuth(r, state).Mount("/lifecycle", lifecycle.Handler(lifecycleSvc, lifecycleSecret))
+		}
 		pub := web.Public(r, state)
 		pub.Post("/signup/request", func(w http.ResponseWriter, req *http.Request) {
 			var body struct {

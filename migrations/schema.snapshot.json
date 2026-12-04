@@ -349,6 +349,22 @@
             "Backfilled": false
           }
         },
+        "deletionEffectiveAt": {
+          "SQLType": "timestamptz",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
+          }
+        },
+        "deletionRequestedAt": {
+          "SQLType": "timestamptz",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
+          }
+        },
         "hostname": {
           "SQLType": "text",
           "Nullable": true,

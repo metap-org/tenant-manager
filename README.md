@@ -13,6 +13,7 @@ vào `tenancy.NewRouter`; sản phẩm không cần tenant (như waap) không d�
 | `entities` | entity `tm.tenants` (tên, trạng thái `provisioning`/`active`/`suspended`/`deleted`) và action `provision` |
 | `registry` | `tenancy.TenantRegistry` đọc bảng trên. Tenant lạ bị từ chối, không rơi về DB dùng chung |
 | `dsn` | `secrets.Store` trả DSN của DB tenant từ một template của người vận hành. Tên DB suy ra từ id tenant, không lưu |
+| `lifecycle` | phần workspace mà dịch vụ của tenant hỏi tenant-manager: lên lịch/huỷ xoá, tên, hostname (`tenancy.WorkspaceLifecycle`); `Handler` phục vụ qua `/lifecycle/*`, `Client` để sản phẩm cắm vào `app.Options.Lifecycle`; quét tenant quá hạn xoá |
 | `provision` | tạo và xoá DB tenant, chạy migration (platform của metap, rồi của sản phẩm) |
 | `cmd/tenant-manager` | binary quản trị (một service metap, một DB) |
 
@@ -36,6 +37,7 @@ Biến môi trường, ngoài các biến của metap (`DATABASE_URL`, `JWKS_KEY
 
 - `TENANT_ADMIN_DATABASE_URL`: role được `CREATE`/`DROP DATABASE` trên server chứa DB tenant.
 - `TENANT_DSN_TEMPLATE`: chuỗi kết nối có `{database}`, ví dụ `postgres://app:pw@db/{database}`.
+- `LIFECYCLE_SECRET`: bí mật dùng chung cho `/lifecycle/*` (để trống thì không phục vụ). `TENANT_PURGE_INTERVAL_SECONDS`: chu kỳ đánh dấu `deleted` cho tenant quá hạn xoá (mặc định 3600, 0 = tắt).
 - `PRODUCT_NAME`, `PRODUCT_MIGRATIONS_DIR`: migration của sản phẩm mà DB mới của tenant nhận (không bắt buộc).
 
 Tạo tenant bằng `POST /api/tm.tenants` (trạng thái `provisioning`), rồi `POST /api/tm.tenants/{id}/actions/provision`.
@@ -74,3 +76,16 @@ ngay trong tenant của mình (đã có sẵn ở metap), nên không lặp lạ
   middleware dựng sẵn.
 - Dọn DB mồ côi sau một signup lỗi giữa chừng; hết hạn tự động của phiên support khi grant bị thu hồi.
 - Xem `docs/NEEDS-FROM-METAP.md` cho những gì cần metap thay đổi.
+
+## Xoá workspace từ dịch vụ của tenant
+
+Owner của một workspace xin xoá qua `/admin/owner/delete` của dịch vụ sản phẩm; dịch vụ đó gọi tenant-manager:
+
+```go
+app.Options{
+    Registry:  registry.New(managerPool),
+    Lifecycle: &lifecycle.Client{BaseURL: "http://tenant-manager:3000", Secret: os.Getenv("LIFECYCLE_SECRET")},
+}
+```
+
+tenant-manager chuyển tenant sang `suspended` và hẹn `deletionEffectiveAt`; link huỷ trong email dùng được đến lúc đó, sau đó vòng quét đánh dấu `deleted` (không xoá DB: `provision.Drop` là bước riêng, có chủ ý). Bí mật dùng chung là niềm tin giữa các backend của người vận hành (chúng đã truy cập được DB của mọi tenant); admin của tenant không bao giờ thấy nó.
