@@ -74,7 +74,7 @@ func signupError(err error) error {
 		return crud.NewServiceErrorMsg(http.StatusConflict, errcode.ValidationFailed, err.Error())
 	case errors.Is(err, signup.ErrInvalidName), errors.Is(err, identity.ErrWeakPassword), errors.Is(err, identity.ErrInvalidEmail):
 		return crud.NewServiceErrorMsg(http.StatusBadRequest, errcode.ValidationFailed, err.Error())
-	case errors.Is(err, identity.ErrSignupInvalid):
+	case errors.Is(err, signup.ErrLinkInvalid):
 		return crud.NewServiceErrorMsg(http.StatusBadRequest, errcode.ValidationFailed, err.Error())
 	}
 	return err
