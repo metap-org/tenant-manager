@@ -132,3 +132,22 @@ func TestTheRegistryAnswersWithTheTenantsOwnDatabase(t *testing.T) {
 	assert.Equal(t, provision.DatabaseName(id), r.Strategy.DsnSecretRef)
 	assert.Equal(t, tenancy.StrategyDedicatedDb, r.Strategy.Kind)
 }
+
+func TestTheRegistryListsOnlyTenantsThatHaveADatabaseToVisit(t *testing.T) {
+	w := newWorld(t)
+	active := w.addTenant(t, entities.StateActive)
+	suspended := w.addTenant(t, entities.StateSuspended)
+	w.addTenant(t, entities.StateProvisioning)
+	w.addTenant(t, entities.StateDeleted)
+
+	list, err := registry.New(w.pool).List(context.Background())
+	require.NoError(t, err)
+	got := map[uuid.UUID]tenancy.TenantStatus{}
+	for _, s := range list {
+		got[s.ID] = s.Status
+		assert.Equal(t, tenancy.StrategyDedicatedDb, s.Strategy.Kind)
+		assert.Equal(t, provision.DatabaseName(s.ID), s.Strategy.DsnSecretRef)
+		assert.False(t, s.CreatedAt.IsZero())
+	}
+	assert.Equal(t, map[uuid.UUID]tenancy.TenantStatus{active: tenancy.StatusActive, suspended: tenancy.StatusSuspended}, got)
+}

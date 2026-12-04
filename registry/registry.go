@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,7 +22,10 @@ import (
 // Registry reads tenants from tenant-manager's own database.
 type Registry struct{ pool *pgxpool.Pool }
 
-var _ tenancy.TenantRegistry = (*Registry)(nil)
+var (
+	_ tenancy.TenantRegistry = (*Registry)(nil)
+	_ tenancy.TenantLister   = (*Registry)(nil)
+)
 
 // New builds a Registry over tenant-manager's database.
 func New(pool *pgxpool.Pool) *Registry { return &Registry{pool: pool} }
@@ -43,6 +47,40 @@ func (r *Registry) Get(ctx context.Context, id uuid.UUID) (*tenancy.TenantRoutin
 		return nil, err
 	}
 	return &tenancy.TenantRouting{Status: status, Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id))}, nil
+}
+
+// List implements tenancy.TenantLister: the tenants whose own database exists and may hold work —
+// active and suspended ones. A tenant still provisioning has no database to visit yet and a deleted
+// one is gone, so a caller draining audit entries or bootstrapping accounts never opens either.
+func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
+	rows, err := r.pool.Query(ctx,
+		fmt.Sprintf(`SELECT id, %q, created_at FROM %s WHERE deleted = false AND %q IN ($1, $2) ORDER BY created_at, id`,
+			entities.FieldState, entities.TableName, entities.FieldState),
+		entities.StateActive, entities.StateSuspended)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []tenancy.TenantSummary
+	for rows.Next() {
+		var (
+			id      uuid.UUID
+			state   string
+			created time.Time
+		)
+		if err := rows.Scan(&id, &state, &created); err != nil {
+			return nil, err
+		}
+		st, err := status(state)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tenancy.TenantSummary{
+			ID: id, Status: st, CreatedAt: created,
+			Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id)),
+		})
+	}
+	return out, rows.Err()
 }
 
 func status(state string) (tenancy.TenantStatus, error) {
