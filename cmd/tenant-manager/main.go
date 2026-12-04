@@ -8,14 +8,18 @@
 //	TENANT_DSN_TEMPLATE        connection string with {database}, e.g. postgres://app:pw@db/{database}
 //	PRODUCT_NAME               the product whose migrations a new tenant database gets (optional)
 //	PRODUCT_MIGRATIONS_DIR     that product's migration directory (optional)
+//	LIFECYCLE_SECRET           shared secret of /lifecycle/* (a product service's lifecycle.Client); unset serves none
+//	TENANT_PURGE_INTERVAL_SECONDS  how often tenants past their deletion retention are marked deleted (default 3600, 0 = off)
 package main
 
 import (
 	"context"
 	"fmt"
+	"github.com/metap-org/metap/pkg/kit/env"
 	"log/slog"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -33,6 +37,7 @@ import (
 
 	tenantmanager "github.com/metap-org/tenant-manager"
 	"github.com/metap-org/tenant-manager/dsn"
+	"github.com/metap-org/tenant-manager/lifecycle"
 	"github.com/metap-org/tenant-manager/migrations"
 	"github.com/metap-org/tenant-manager/platform"
 	"github.com/metap-org/tenant-manager/provision"
@@ -83,8 +88,12 @@ func options() app.Options {
 				slog.Error("tenant-manager: wiring the routes", standard.LogError, err)
 				os.Exit(1)
 			}
+			lc := &lifecycle.Service{Pool: state.Pool}
+			if secs := env.Int("TENANT_PURGE_INTERVAL_SECONDS", 3600); secs > 0 {
+				go lc.RunPurge(context.Background(), time.Duration(secs)*time.Second)
+			}
 			tenantmanager.Routes(&signup.Service{Pool: state.Pool, Provisioner: w.provisioner, TenantPool: w.router.PoolFor, Mailer: state.Mailer},
-				resolve.New(state.Pool))(r, state)
+				resolve.New(state.Pool), lc, os.Getenv("LIFECYCLE_SECRET"))(r, state)
 		},
 	}
 }

@@ -16,6 +16,10 @@ const (
 	FieldName     = "name"
 	FieldState    = "state"
 	FieldHostname = "hostname"
+	// FieldDeletionRequestedAt and FieldDeletionEffectiveAt are set while a deletion is scheduled: the
+	// tenant is suspended from the request until the retention runs out, then deleted (lifecycle).
+	FieldDeletionRequestedAt = "deletionRequestedAt"
+	FieldDeletionEffectiveAt = "deletionEffectiveAt"
 )
 
 // RolePlatformAdmin is the role of the people who run the platform. They are accounts of tenant-manager's
@@ -55,6 +59,10 @@ func TenantEntity() metadata.EntityDefinition {
 	name.Unique = metadata.Ptr(true)
 	hostname := metadata.NewField(FieldHostname, "Hostname", metadata.KindString).Index().Search()
 	hostname.Unique = metadata.Ptr(true)
+	requested := metadata.NewField(FieldDeletionRequestedAt, "Deletion requested at", metadata.KindDatetime)
+	requested.System = metadata.Ptr(true)
+	effective := metadata.NewField(FieldDeletionEffectiveAt, "Deletion effective at", metadata.KindDatetime)
+	effective.System = metadata.Ptr(true)
 	return metadata.EntityDefinition{
 		Name:      Tenants,
 		Label:     "Tenant",
@@ -63,6 +71,8 @@ func TenantEntity() metadata.EntityDefinition {
 			name,
 			hostname,
 			metadata.EnumField(FieldState, "State", StateProvisioning, StateActive, StateSuspended, StateDeleted).Require().Index(),
+			requested,
+			effective,
 		},
 		ListViews: []metadata.EntityListView{{
 			Name: "default", Label: "Default",

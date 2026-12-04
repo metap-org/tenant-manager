@@ -1,0 +1,134 @@
+//go:build integration
+
+package lifecycle_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	dbmigrate "github.com/metap-org/metap/pkg/db/migrate"
+	"github.com/metap-org/metap/pkg/testkit"
+
+	"github.com/metap-org/tenant-manager/entities"
+	"github.com/metap-org/tenant-manager/lifecycle"
+	"github.com/metap-org/tenant-manager/migrations"
+)
+
+func setup(t *testing.T) (*pgxpool.Pool, *lifecycle.Service) {
+	t.Helper()
+	pool := testkit.NewPostgres(t)
+	_, err := dbmigrate.Product{Name: "tenant-manager", FS: migrations.FS}.Up(context.Background(), pool)
+	require.NoError(t, err)
+	return pool, &lifecycle.Service{Pool: pool}
+}
+
+func addTenant(t *testing.T, pool *pgxpool.Pool, name, state, hostname string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	var host any
+	if hostname != "" {
+		host = hostname
+	}
+	_, err := pool.Exec(context.Background(), fmt.Sprintf(`INSERT INTO %s (id, name, state, hostname) VALUES ($1,$2,$3,$4)`, entities.TableName),
+		id, name, state, host)
+	require.NoError(t, err)
+	return id
+}
+
+func stateOf(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) string {
+	t.Helper()
+	var s string
+	require.NoError(t, pool.QueryRow(context.Background(), fmt.Sprintf(`SELECT state FROM %s WHERE id = $1`, entities.TableName), id).Scan(&s))
+	return s
+}
+
+func TestADeletionSuspendsThenCancelsOrPurges(t *testing.T) {
+	pool, svc := setup(t)
+	ctx := context.Background()
+	now := time.Now()
+	id := addTenant(t, pool, "Acme", entities.StateActive, "")
+
+	require.NoError(t, svc.RequestDeletion(ctx, id, now, time.Hour))
+	assert.Equal(t, entities.StateSuspended, stateOf(t, pool, id))
+	assert.ErrorIs(t, svc.RequestDeletion(ctx, id, now, time.Hour), lifecycle.ErrState, "one deletion at a time")
+
+	require.NoError(t, svc.CancelDeletion(ctx, id, now))
+	assert.Equal(t, entities.StateActive, stateOf(t, pool, id))
+	assert.ErrorIs(t, svc.CancelDeletion(ctx, id, now), lifecycle.ErrState, "nothing to cancel")
+
+	// Before the retention runs out the purge leaves it alone; after, the tenant is deleted and cannot be reopened.
+	require.NoError(t, svc.RequestDeletion(ctx, id, now, time.Hour))
+	ids, err := svc.PurgeDue(ctx, now.Add(30*time.Minute))
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+	ids, err = svc.PurgeDue(ctx, now.Add(2*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{id}, ids)
+	assert.Equal(t, entities.StateDeleted, stateOf(t, pool, id))
+	assert.ErrorIs(t, svc.CancelDeletion(ctx, id, now.Add(3*time.Hour)), lifecycle.ErrState)
+
+	// A tenant that is not active, or unknown, is refused.
+	pending := addTenant(t, pool, "Pending", entities.StateProvisioning, "")
+	assert.ErrorIs(t, svc.RequestDeletion(ctx, pending, now, time.Hour), lifecycle.ErrState)
+	assert.ErrorIs(t, svc.RequestDeletion(ctx, uuid.New(), now, time.Hour), lifecycle.ErrState)
+}
+
+func TestACancelAfterTheRetentionIsRefusedEvenBeforeTheSweepRuns(t *testing.T) {
+	pool, svc := setup(t)
+	ctx := context.Background()
+	id := addTenant(t, pool, "Acme", entities.StateActive, "")
+	now := time.Now()
+	require.NoError(t, svc.RequestDeletion(ctx, id, now, time.Hour))
+	assert.ErrorIs(t, svc.CancelDeletion(ctx, id, now.Add(2*time.Hour)), lifecycle.ErrState)
+}
+
+func TestAProductServiceReachesTheLifecycleOverHTTPWithTheSharedSecret(t *testing.T) {
+	pool, svc := setup(t)
+	ctx := context.Background()
+	id := addTenant(t, pool, "Acme Ltd", entities.StateActive, "acme.example.test")
+	srv := httptest.NewServer(http.StripPrefix("/lifecycle", lifecycle.Handler(svc, "s3cret")))
+	t.Cleanup(srv.Close)
+	client := &lifecycle.Client{BaseURL: srv.URL, Secret: "s3cret"}
+
+	assert.Equal(t, "Acme Ltd", client.Name(ctx, id))
+	got, found, err := client.TenantForHostname(ctx, "acme.example.test")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, id, got)
+	_, found, err = client.TenantForHostname(ctx, "nobody.example.test")
+	require.NoError(t, err)
+	assert.False(t, found, "an unknown hostname is not an error")
+
+	require.NoError(t, client.RequestDeletion(ctx, id, time.Now(), 24*time.Hour))
+	assert.Equal(t, entities.StateSuspended, stateOf(t, pool, id))
+	assert.ErrorIs(t, client.RequestDeletion(ctx, id, time.Now(), 24*time.Hour), lifecycle.ErrState)
+	require.NoError(t, client.CancelDeletion(ctx, id, time.Now()))
+	assert.Equal(t, entities.StateActive, stateOf(t, pool, id))
+
+	// Without the right secret nothing is served, and nothing changes.
+	for _, secret := range []string{"", "wrong"} {
+		bad := &lifecycle.Client{BaseURL: srv.URL, Secret: secret}
+		assert.Error(t, bad.RequestDeletion(ctx, id, time.Now(), time.Hour))
+		assert.Equal(t, "", bad.Name(ctx, id))
+	}
+	assert.Equal(t, entities.StateActive, stateOf(t, pool, id))
+}
+
+func TestWithoutASecretConfiguredNothingIsServed(t *testing.T) {
+	_, svc := setup(t)
+	srv := httptest.NewServer(http.StripPrefix("/lifecycle", lifecycle.Handler(svc, "")))
+	t.Cleanup(srv.Close)
+	res, err := http.Get(srv.URL + "/lifecycle/tenants/" + uuid.NewString())
+	require.NoError(t, err)
+	res.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, res.StatusCode)
+}
