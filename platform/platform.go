@@ -93,11 +93,12 @@ func (s *Service) StartSupportSession(
 	token, key, err := identity.CreateAPIKey(
 		ctx,
 		tx,
-		tenant,
-		member.ID,
-		"support session",
-		&expires,
-		nil,
+		identity.NewAPIKey{
+			TenantID:  tenant,
+			MemberID:  member.ID,
+			Name:      "support session",
+			ExpiresAt: &expires,
+		},
 		now,
 	)
 	if err != nil {
@@ -147,11 +148,13 @@ func (s *Service) RequestOwnerRecovery(
 	r, err := identity.RequestOwnerRecovery(
 		ctx,
 		pool,
-		tenant,
-		newOwner,
-		by,
-		byEmail,
-		reason,
+		identity.RecoveryRequest{
+			TenantID:    tenant,
+			NewOwner:    newOwner,
+			RequestedBy: by,
+			Email:       byEmail,
+			Reason:      reason,
+		},
 		s.now(),
 	)
 	if err != nil {
