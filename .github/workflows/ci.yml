@@ -43,6 +43,11 @@ jobs:
           cache-dependency-path: tenant-manager/go.sum
       - working-directory: tenant-manager
         run: go build ./...
+      # Line length (.golangci.yml).
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.12.2
+          working-directory: tenant-manager
       - working-directory: tenant-manager
         run: go vet ./...
       - working-directory: tenant-manager

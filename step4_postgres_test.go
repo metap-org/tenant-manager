@@ -23,7 +23,11 @@ import (
 )
 
 func (w *world) signups() *signup.Service {
-	return &signup.Service{Pool: w.pool, Provisioner: w.provisioner, TenantPool: w.router.PoolFor}
+	return &signup.Service{
+		Pool:        w.pool,
+		Provisioner: w.provisioner,
+		TenantPool:  w.router.PoolFor,
+	}
 }
 
 func (w *world) registerViaSignup(t *testing.T, email, password, name string) *signup.Registered {
@@ -43,13 +47,24 @@ func TestSignupBuildsATenantItsDatabaseAndItsFirstAdmin(t *testing.T) {
 	out := w.registerViaSignup(t, "ann@acme.io", "a-long-password", "Acme")
 
 	var state string
-	require.NoError(t, w.pool.QueryRow(ctx, fmt.Sprintf(`SELECT state FROM %s WHERE id = $1`, entities.TableName), out.TenantID).Scan(&state))
+	require.NoError(
+		t,
+		w.pool.QueryRow(ctx, fmt.Sprintf(`SELECT state FROM %s WHERE id = $1`, entities.TableName), out.TenantID).
+			Scan(&state),
+	)
 	assert.Equal(t, entities.StateActive, state)
 
 	// The account lives in the tenant's own database, not in tenant-manager's.
 	pool, err := w.router.PoolFor(ctx, out.TenantID)
 	require.NoError(t, err)
-	ident, err := identity.Authenticate(ctx, pool, "ann@acme.io", "a-long-password", &out.TenantID, time.Now())
+	ident, err := identity.Authenticate(
+		ctx,
+		pool,
+		"ann@acme.io",
+		"a-long-password",
+		&out.TenantID,
+		time.Now(),
+	)
 	require.NoError(t, err)
 	assert.Equal(t, out.MemberID, ident.ID)
 	roles, err := rolestore.GetRolesForUser(ctx, pool, out.TenantID, out.MemberID)
@@ -59,7 +74,11 @@ func TestSignupBuildsATenantItsDatabaseAndItsFirstAdmin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, out.MemberID, owner)
 	var n int
-	require.NoError(t, w.pool.QueryRow(ctx, `SELECT count(*) FROM meta_users WHERE lower(email) = 'ann@acme.io'`).Scan(&n))
+	require.NoError(
+		t,
+		w.pool.QueryRow(ctx, `SELECT count(*) FROM meta_users WHERE lower(email) = 'ann@acme.io'`).
+			Scan(&n),
+	)
 	assert.Zero(t, n, "nothing of the person is in tenant-manager's database")
 }
 
@@ -76,12 +95,23 @@ func TestASignupWithATakenNameKeepsItsLink(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 	w.registerViaSignup(t, "ann@acme.io", "a-long-password", "Acme")
-	token, err := signup.Create(ctx, w.pool, "bob@acme.io", "Acme", "", "a-long-password", time.Now())
+	token, err := signup.Create(
+		ctx,
+		w.pool,
+		"bob@acme.io",
+		"Acme",
+		"",
+		"a-long-password",
+		time.Now(),
+	)
 	require.NoError(t, err)
 	_, err = w.signups().Verify(ctx, token)
 	assert.ErrorIs(t, err, signup.ErrNameTaken)
 	// The link was put back: after the clash is gone it still works.
-	_, err = w.pool.Exec(ctx, fmt.Sprintf(`UPDATE %s SET name = 'Acme old' WHERE name = 'Acme'`, entities.TableName))
+	_, err = w.pool.Exec(
+		ctx,
+		fmt.Sprintf(`UPDATE %s SET name = 'Acme old' WHERE name = 'Acme'`, entities.TableName),
+	)
 	require.NoError(t, err)
 	out, err := w.signups().Verify(ctx, token)
 	require.NoError(t, err)
@@ -94,7 +124,12 @@ func TestTheResolverFindsAnActiveTenantByHostOrHeaderAndRefusesTheRest(t *testin
 	active := w.addTenant(t, entities.StateActive)
 	suspended := w.addTenant(t, entities.StateSuspended)
 	for id, host := range map[uuid.UUID]string{active: "acme.example.com", suspended: "gone.example.com"} {
-		_, err := w.pool.Exec(ctx, fmt.Sprintf(`UPDATE %s SET hostname = $2 WHERE id = $1`, entities.TableName), id, host)
+		_, err := w.pool.Exec(
+			ctx,
+			fmt.Sprintf(`UPDATE %s SET hostname = $2 WHERE id = $1`, entities.TableName),
+			id,
+			host,
+		)
 		require.NoError(t, err)
 	}
 	r := resolve.New(w.pool)
@@ -122,10 +157,22 @@ func tenantWithGrant(t *testing.T, w *world) (*signup.Registered, *platform.Serv
 	out := w.registerViaSignup(t, "ann@acme.io", "a-long-password", "Acme")
 	pool, err := w.router.PoolFor(ctx, out.TenantID)
 	require.NoError(t, err)
-	_, err = identity.CreateSupportGrant(ctx, pool, out.TenantID, out.MemberID, "debugging", permission.RoleAdmin, 24, time.Now())
+	_, err = identity.CreateSupportGrant(
+		ctx,
+		pool,
+		out.TenantID,
+		out.MemberID,
+		"debugging",
+		permission.RoleAdmin,
+		24,
+		time.Now(),
+	)
 	require.NoError(t, err)
 	clock := time.Now()
-	return out, &platform.Service{Pool: w.router.PoolFor, Now: func() time.Time { return clock }}, &clock
+	return out, &platform.Service{
+		Pool: w.router.PoolFor,
+		Now:  func() time.Time { return clock },
+	}, &clock
 }
 
 func TestSupportSessionNeedsTheTenantAdminsGrantAndWorksOnlyInThatTenant(t *testing.T) {
@@ -137,7 +184,13 @@ func TestSupportSessionNeedsTheTenantAdminsGrantAndWorksOnlyInThatTenant(t *test
 	s, err := svc.StartSupportSession(ctx, out.TenantID, uuid.New(), "root@platform.io")
 	require.NoError(t, err)
 	assert.Equal(t, permission.RoleAdmin, s.Role)
-	assert.WithinDuration(t, time.Now().Add(8*time.Hour), s.ExpiresAt, time.Minute, "capped at the session maximum")
+	assert.WithinDuration(
+		t,
+		time.Now().Add(8*time.Hour),
+		s.ExpiresAt,
+		time.Minute,
+		"capped at the session maximum",
+	)
 
 	pool, _ := w.router.PoolFor(ctx, out.TenantID)
 	key, err := identity.ResolveAPIKey(ctx, pool, s.Token, time.Now())
@@ -169,13 +222,31 @@ func TestOwnerRecoveryWaitsThenMovesTheOwnership(t *testing.T) {
 	ctx := context.Background()
 	out, svc, clock := tenantWithGrant(t, w)
 	pool, _ := w.router.PoolFor(ctx, out.TenantID)
-	successor, _, err := identity.AddMember(ctx, pool, identity.NewMember{TenantID: out.TenantID, Email: "cy@acme.io", Password: "a-long-password"})
+	successor, _, err := identity.AddMember(ctx, pool, identity.NewMember{
+		TenantID: out.TenantID,
+		Email:    "cy@acme.io",
+		Password: "a-long-password",
+	})
 	require.NoError(t, err)
 
-	_, admins, err := svc.RequestOwnerRecovery(ctx, out.TenantID, successor.ID, uuid.New(), "root@platform.io", "owner left the company")
+	_, admins, err := svc.RequestOwnerRecovery(
+		ctx,
+		out.TenantID,
+		successor.ID,
+		uuid.New(),
+		"root@platform.io",
+		"owner left the company",
+	)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ann@acme.io"}, admins, "the tenant's admins are told")
-	_, _, err = svc.RequestOwnerRecovery(ctx, out.TenantID, successor.ID, uuid.New(), "root@platform.io", "again")
+	_, _, err = svc.RequestOwnerRecovery(
+		ctx,
+		out.TenantID,
+		successor.ID,
+		uuid.New(),
+		"root@platform.io",
+		"again",
+	)
 	assert.ErrorIs(t, err, identity.ErrRecoveryPending)
 
 	_, err = svc.CompleteOwnerRecovery(ctx, out.TenantID)
@@ -196,9 +267,20 @@ func TestOwnerRecoveryCanBeCancelledByTheTenant(t *testing.T) {
 	ctx := context.Background()
 	out, svc, _ := tenantWithGrant(t, w)
 	pool, _ := w.router.PoolFor(ctx, out.TenantID)
-	successor, _, err := identity.AddMember(ctx, pool, identity.NewMember{TenantID: out.TenantID, Email: "cy@acme.io", Password: "a-long-password"})
+	successor, _, err := identity.AddMember(ctx, pool, identity.NewMember{
+		TenantID: out.TenantID,
+		Email:    "cy@acme.io",
+		Password: "a-long-password",
+	})
 	require.NoError(t, err)
-	_, _, err = svc.RequestOwnerRecovery(ctx, out.TenantID, successor.ID, uuid.New(), "root@platform.io", "owner left")
+	_, _, err = svc.RequestOwnerRecovery(
+		ctx,
+		out.TenantID,
+		successor.ID,
+		uuid.New(),
+		"root@platform.io",
+		"owner left",
+	)
 	require.NoError(t, err)
 	_, err = svc.CancelOwnerRecovery(ctx, out.TenantID, out.MemberID)
 	require.NoError(t, err)

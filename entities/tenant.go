@@ -59,9 +59,17 @@ func TenantEntity() metadata.EntityDefinition {
 	name.Unique = metadata.Ptr(true)
 	hostname := metadata.NewField(FieldHostname, "Hostname", metadata.KindString).Index().Search()
 	hostname.Unique = metadata.Ptr(true)
-	requested := metadata.NewField(FieldDeletionRequestedAt, "Deletion requested at", metadata.KindDatetime)
+	requested := metadata.NewField(
+		FieldDeletionRequestedAt,
+		"Deletion requested at",
+		metadata.KindDatetime,
+	)
 	requested.System = metadata.Ptr(true)
-	effective := metadata.NewField(FieldDeletionEffectiveAt, "Deletion effective at", metadata.KindDatetime)
+	effective := metadata.NewField(
+		FieldDeletionEffectiveAt,
+		"Deletion effective at",
+		metadata.KindDatetime,
+	)
 	effective.System = metadata.Ptr(true)
 	return metadata.EntityDefinition{
 		Name:      Tenants,
@@ -70,7 +78,9 @@ func TenantEntity() metadata.EntityDefinition {
 		Fields: []metadata.EntityField{
 			name,
 			hostname,
-			metadata.EnumField(FieldState, "State", StateProvisioning, StateActive, StateSuspended, StateDeleted).Require().Index(),
+			metadata.EnumField(FieldState, "State", StateProvisioning, StateActive, StateSuspended, StateDeleted).
+				Require().
+				Index(),
 			requested,
 			effective,
 		},
@@ -83,11 +93,33 @@ func TenantEntity() metadata.EntityDefinition {
 		}},
 		Audit: &metadata.EntityAuditConfig{Enabled: true},
 		Actions: []metadata.EntityAction{
-			{Name: ActionProvision, Label: "Provision", Description: "Create the tenant's database and activate the tenant.", Scope: metadata.ActionScopeRecord, Roles: []string{permission.RoleAdmin}},
-			platformAction(ActionStartSupportSession, "Start support session", "Open a support session in the tenant under its admin's active support grant."),
-			platformAction(ActionRequestOwnerRecovery, "Request owner recovery", "Ask to hand the tenant's ownership to another member; it completes after a waiting period."),
-			platformAction(ActionCompleteOwnerRecovery, "Complete owner recovery", "Hand the ownership over once the waiting period has passed."),
-			platformAction(ActionCancelOwnerRecovery, "Cancel owner recovery", "Cancel the pending recovery."),
+			{
+				Name:        ActionProvision,
+				Label:       "Provision",
+				Description: "Create the tenant's database and activate the tenant.",
+				Scope:       metadata.ActionScopeRecord,
+				Roles:       []string{permission.RoleAdmin},
+			},
+			platformAction(
+				ActionStartSupportSession,
+				"Start support session",
+				"Open a support session in the tenant under its admin's active support grant.",
+			),
+			platformAction(
+				ActionRequestOwnerRecovery,
+				"Request owner recovery",
+				"Ask to hand the tenant's ownership to another member; it completes after a waiting period.",
+			),
+			platformAction(
+				ActionCompleteOwnerRecovery,
+				"Complete owner recovery",
+				"Hand the ownership over once the waiting period has passed.",
+			),
+			platformAction(
+				ActionCancelOwnerRecovery,
+				"Cancel owner recovery",
+				"Cancel the pending recovery.",
+			),
 		},
 	}
 }
@@ -95,6 +127,11 @@ func TenantEntity() metadata.EntityDefinition {
 func init() { metadata.SubmitEntity(TenantEntity) }
 
 func platformAction(name, label, description string) metadata.EntityAction {
-	return metadata.EntityAction{Name: name, Label: label, Description: description,
-		Scope: metadata.ActionScopeRecord, Roles: []string{RolePlatformAdmin}}
+	return metadata.EntityAction{
+		Name:        name,
+		Label:       label,
+		Description: description,
+		Scope:       metadata.ActionScopeRecord,
+		Roles:       []string{RolePlatformAdmin},
+	}
 }

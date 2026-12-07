@@ -38,7 +38,10 @@ func bootTenantManager(t *testing.T, secret string) (string, *pgxpool.Pool) {
 	pool, err := pgxpool.New(ctx, dbURL)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	_, err = dbmigrate.Product{Name: "tenant-manager", FS: migrations.FS}.Up(ctx, pool)
+	_, err = dbmigrate.Product{
+		Name: "tenant-manager",
+		FS:   migrations.FS,
+	}.Up(ctx, pool)
 	require.NoError(t, err)
 
 	keys := t.TempDir()
@@ -113,25 +116,56 @@ func call(t *testing.T, method, url, bearer, body string) int {
 func TestTheBootedServiceServesLifecycleOnlyToTheSharedSecret(t *testing.T) {
 	addr, pool := bootTenantManager(t, lifecycleSecret)
 	id := uuid.New()
-	_, err := pool.Exec(context.Background(),
-		fmt.Sprintf(`INSERT INTO %s (id, name, state) VALUES ($1, 'acme', $2)`, entities.TableName), id, entities.StateActive)
+	_, err := pool.Exec(
+		context.Background(),
+		fmt.Sprintf(
+			`INSERT INTO %s (id, name, state) VALUES ($1, 'acme', $2)`,
+			entities.TableName,
+		),
+		id,
+		entities.StateActive,
+	)
 	require.NoError(t, err)
 
 	one := addr + "/lifecycle/tenants/" + id.String()
-	assert.Equal(t, http.StatusOK, call(t, http.MethodGet, one, lifecycleSecret, ""), "the shared secret reaches the handler")
-	assert.Equal(t, http.StatusUnauthorized, call(t, http.MethodGet, one, "", ""), "no credential is refused")
-	assert.Equal(t, http.StatusUnauthorized, call(t, http.MethodGet, one, "not-the-secret", ""), "a wrong secret is refused")
+	assert.Equal(
+		t,
+		http.StatusOK,
+		call(t, http.MethodGet, one, lifecycleSecret, ""),
+		"the shared secret reaches the handler",
+	)
+	assert.Equal(
+		t,
+		http.StatusUnauthorized,
+		call(t, http.MethodGet, one, "", ""),
+		"no credential is refused",
+	)
+	assert.Equal(
+		t,
+		http.StatusUnauthorized,
+		call(t, http.MethodGet, one, "not-the-secret", ""),
+		"a wrong secret is refused",
+	)
 
 	// A deletion goes through the mounted route to tenant-manager's own table.
 	assert.Equal(t, http.StatusNoContent,
 		call(t, http.MethodPost, one+"/deletion", lifecycleSecret, `{"retentionSeconds":3600}`))
-	assert.Equal(t, http.StatusNoContent, call(t, http.MethodPost, one+"/deletion/cancel", lifecycleSecret, ""))
+	assert.Equal(
+		t,
+		http.StatusNoContent,
+		call(t, http.MethodPost, one+"/deletion/cancel", lifecycleSecret, ""),
+	)
 }
 
 func TestTheBootedServiceServesNoLifecycleWithoutASecret(t *testing.T) {
 	addr, _ := bootTenantManager(t, "")
 	one := addr + "/lifecycle/tenants/" + uuid.NewString()
 	// Not mounted at all: even the secret a client might guess reaches nothing.
-	assert.Equal(t, http.StatusNotFound, call(t, http.MethodGet, one, lifecycleSecret, ""), "an empty LIFECYCLE_SECRET serves nothing")
+	assert.Equal(
+		t,
+		http.StatusNotFound,
+		call(t, http.MethodGet, one, lifecycleSecret, ""),
+		"an empty LIFECYCLE_SECRET serves nothing",
+	)
 	assert.Equal(t, http.StatusNotFound, call(t, http.MethodGet, one, "", ""))
 }

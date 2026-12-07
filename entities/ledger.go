@@ -37,7 +37,9 @@ const (
 // SupportSessionEntity is one support session a platform admin opened in a tenant.
 func SupportSessionEntity() metadata.EntityDefinition {
 	return metadata.EntityDefinition{
-		Name: SupportSessions, Label: "Support session", TableName: reconciler.QualifiedTableNameIn(SupportSessions, "tm"),
+		Name:      SupportSessions,
+		Label:     "Support session",
+		TableName: reconciler.QualifiedTableNameIn(SupportSessions, "tm"),
 		Fields: []metadata.EntityField{
 			metadata.NewField(FieldTenantRef, "Tenant", metadata.KindID).Require().Index(),
 			metadata.NewField(FieldGrantID, "Grant", metadata.KindID).Require(),
@@ -59,14 +61,22 @@ func SupportSessionEntity() metadata.EntityDefinition {
 // OwnerRecoveryEntity is one request to hand a tenant's ownership to another member.
 func OwnerRecoveryEntity() metadata.EntityDefinition {
 	return metadata.EntityDefinition{
-		Name: OwnerRecoveries, Label: "Owner recovery", TableName: reconciler.QualifiedTableNameIn(OwnerRecoveries, "tm"),
+		Name:      OwnerRecoveries,
+		Label:     "Owner recovery",
+		TableName: reconciler.QualifiedTableNameIn(OwnerRecoveries, "tm"),
 		Fields: []metadata.EntityField{
 			metadata.NewField(FieldTenantRef, "Tenant", metadata.KindID).Require().Index(),
 			metadata.NewField(FieldNewOwnerMember, "New owner", metadata.KindID).Require(),
 			metadata.NewField(FieldReason, "Reason", metadata.KindString).Require(),
-			metadata.NewField(FieldRequestedBy, "Requested by", metadata.KindString).Require().Search(),
-			metadata.NewField(FieldEffectiveAt, "Effective at", metadata.KindDatetime).Require().Sort(),
-			metadata.EnumField(FieldState, "State", RecoveryPending, RecoveryCompleted, RecoveryCancelled).Require().Index(),
+			metadata.NewField(FieldRequestedBy, "Requested by", metadata.KindString).
+				Require().
+				Search(),
+			metadata.NewField(FieldEffectiveAt, "Effective at", metadata.KindDatetime).
+				Require().
+				Sort(),
+			metadata.EnumField(FieldState, "State", RecoveryPending, RecoveryCompleted, RecoveryCancelled).
+				Require().
+				Index(),
 		},
 		ListViews: []metadata.EntityListView{{
 			Name: "default", Label: "Default",

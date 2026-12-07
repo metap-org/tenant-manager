@@ -26,7 +26,10 @@ import (
 func setup(t *testing.T) (*pgxpool.Pool, *lifecycle.Service) {
 	t.Helper()
 	pool := testkit.NewPostgres(t)
-	_, err := dbmigrate.Product{Name: "tenant-manager", FS: migrations.FS}.Up(context.Background(), pool)
+	_, err := dbmigrate.Product{
+		Name: "tenant-manager",
+		FS:   migrations.FS,
+	}.Up(context.Background(), pool)
 	require.NoError(t, err)
 	return pool, &lifecycle.Service{Pool: pool}
 }
@@ -38,8 +41,17 @@ func addTenant(t *testing.T, pool *pgxpool.Pool, name, state, hostname string) u
 	if hostname != "" {
 		host = hostname
 	}
-	_, err := pool.Exec(context.Background(), fmt.Sprintf(`INSERT INTO %s (id, name, state, hostname) VALUES ($1,$2,$3,$4)`, entities.TableName),
-		id, name, state, host)
+	_, err := pool.Exec(
+		context.Background(),
+		fmt.Sprintf(
+			`INSERT INTO %s (id, name, state, hostname) VALUES ($1,$2,$3,$4)`,
+			entities.TableName,
+		),
+		id,
+		name,
+		state,
+		host,
+	)
 	require.NoError(t, err)
 	return id
 }
@@ -47,7 +59,11 @@ func addTenant(t *testing.T, pool *pgxpool.Pool, name, state, hostname string) u
 func stateOf(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) string {
 	t.Helper()
 	var s string
-	require.NoError(t, pool.QueryRow(context.Background(), fmt.Sprintf(`SELECT state FROM %s WHERE id = $1`, entities.TableName), id).Scan(&s))
+	require.NoError(
+		t,
+		pool.QueryRow(context.Background(), fmt.Sprintf(`SELECT state FROM %s WHERE id = $1`, entities.TableName), id).
+			Scan(&s),
+	)
 	return s
 }
 
@@ -59,7 +75,12 @@ func TestADeletionSuspendsThenCancelsOrPurges(t *testing.T) {
 
 	require.NoError(t, svc.RequestDeletion(ctx, id, now, time.Hour))
 	assert.Equal(t, entities.StateSuspended, stateOf(t, pool, id))
-	assert.ErrorIs(t, svc.RequestDeletion(ctx, id, now, time.Hour), lifecycle.ErrState, "one deletion at a time")
+	assert.ErrorIs(
+		t,
+		svc.RequestDeletion(ctx, id, now, time.Hour),
+		lifecycle.ErrState,
+		"one deletion at a time",
+	)
 
 	require.NoError(t, svc.CancelDeletion(ctx, id, now))
 	assert.Equal(t, entities.StateActive, stateOf(t, pool, id))
@@ -97,7 +118,10 @@ func TestAProductServiceReachesTheLifecycleOverHTTPWithTheSharedSecret(t *testin
 	id := addTenant(t, pool, "Acme Ltd", entities.StateActive, "acme.example.test")
 	srv := httptest.NewServer(http.StripPrefix("/lifecycle", lifecycle.Handler(svc, "s3cret")))
 	t.Cleanup(srv.Close)
-	client := &lifecycle.Client{BaseURL: srv.URL, Secret: "s3cret"}
+	client := &lifecycle.Client{
+		BaseURL: srv.URL,
+		Secret:  "s3cret",
+	}
 
 	assert.Equal(t, "Acme Ltd", client.Name(ctx, id))
 	got, found, err := client.TenantForHostname(ctx, "acme.example.test")
@@ -116,7 +140,10 @@ func TestAProductServiceReachesTheLifecycleOverHTTPWithTheSharedSecret(t *testin
 
 	// Without the right secret nothing is served, and nothing changes.
 	for _, secret := range []string{"", "wrong"} {
-		bad := &lifecycle.Client{BaseURL: srv.URL, Secret: secret}
+		bad := &lifecycle.Client{
+			BaseURL: srv.URL,
+			Secret:  secret,
+		}
 		assert.Error(t, bad.RequestDeletion(ctx, id, time.Now(), time.Hour))
 		assert.Equal(t, "", bad.Name(ctx, id))
 	}

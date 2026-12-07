@@ -34,10 +34,20 @@ func New(pool *pgxpool.Pool) *Registry { return &Registry{pool: pool} }
 // served from somewhere else: the Router would otherwise treat "no row" as the shared database.
 func (r *Registry) Get(ctx context.Context, id uuid.UUID) (*tenancy.TenantRouting, error) {
 	var state string
-	err := r.pool.QueryRow(ctx,
-		fmt.Sprintf(`SELECT %q FROM %s WHERE id = $1 AND deleted = false`, entities.FieldState, entities.TableName), id).Scan(&state)
+	err := r.pool.QueryRow(
+		ctx,
+		fmt.Sprintf(
+			`SELECT %q FROM %s WHERE id = $1 AND deleted = false`,
+			entities.FieldState,
+			entities.TableName,
+		),
+		id,
+	).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &tenancy.TenantRouting{Status: tenancy.StatusDeleted, Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id))}, nil
+		return &tenancy.TenantRouting{
+			Status:   tenancy.StatusDeleted,
+			Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id)),
+		}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -46,17 +56,27 @@ func (r *Registry) Get(ctx context.Context, id uuid.UUID) (*tenancy.TenantRoutin
 	if err != nil {
 		return nil, err
 	}
-	return &tenancy.TenantRouting{Status: status, Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id))}, nil
+	return &tenancy.TenantRouting{
+		Status:   status,
+		Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id)),
+	}, nil
 }
 
 // List implements tenancy.TenantLister: the tenants whose own database exists and may hold work —
 // active and suspended ones. A tenant still provisioning has no database to visit yet and a deleted
 // one is gone, so a caller draining audit entries or bootstrapping accounts never opens either.
 func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
-	rows, err := r.pool.Query(ctx,
-		fmt.Sprintf(`SELECT id, %q, created_at FROM %s WHERE deleted = false AND %q IN ($1, $2) ORDER BY created_at, id`,
-			entities.FieldState, entities.TableName, entities.FieldState),
-		entities.StateActive, entities.StateSuspended)
+	rows, err := r.pool.Query(
+		ctx,
+		fmt.Sprintf(
+			`SELECT id, %q, created_at FROM %s WHERE deleted = false AND %q IN ($1, $2) ORDER BY created_at, id`,
+			entities.FieldState,
+			entities.TableName,
+			entities.FieldState,
+		),
+		entities.StateActive,
+		entities.StateSuspended,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -76,8 +96,10 @@ func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 			return nil, err
 		}
 		out = append(out, tenancy.TenantSummary{
-			ID: id, Status: st, CreatedAt: created,
-			Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id)),
+			ID:        id,
+			Status:    st,
+			CreatedAt: created,
+			Strategy:  tenancy.DedicatedDbStrategy(provision.DatabaseName(id)),
 		})
 	}
 	return out, rows.Err()

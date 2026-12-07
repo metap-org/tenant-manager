@@ -55,7 +55,12 @@ func hashToken(token string) []byte {
 // Create records a pending signup and returns the link token. token is "" (no error) when the address
 // already asked MaxPerEmailHr times in the last hour: the caller says nothing either way. The password
 // is hashed here and never stored in the clear.
-func Create(ctx context.Context, db identity.DBTX, email, tenantName, displayName, password string, now time.Time) (string, error) {
+func Create(
+	ctx context.Context,
+	db identity.DBTX,
+	email, tenantName, displayName, password string,
+	now time.Time,
+) (string, error) {
 	email, err := identity.NormalizeEmail(email)
 	if err != nil {
 		return "", err
@@ -68,7 +73,8 @@ func Create(ctx context.Context, db identity.DBTX, email, tenantName, displayNam
 	// which only costs one more email to the address's owner.
 	var n int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM `+pendingTable+` WHERE lower(email) = lower($1) AND created_at > $2`,
-		email, now.Add(-time.Hour)).Scan(&n); err != nil {
+		email, now.Add(-time.Hour)).
+		Scan(&n); err != nil {
 		return "", err
 	}
 	if n >= MaxPerEmailHr {
@@ -82,8 +88,18 @@ func Create(ctx context.Context, db identity.DBTX, email, tenantName, displayNam
 	if d := strings.TrimSpace(displayName); d != "" {
 		display = &d
 	}
-	if _, err := db.Exec(ctx, `INSERT INTO `+pendingTable+` (token_hash, email, tenant_name, display_name, password_hash, expires_at, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, tokenHash, email, strings.TrimSpace(tenantName), display, hash, now.Add(TTL), now); err != nil {
+	if _, err := db.Exec(
+		ctx,
+		`INSERT INTO `+pendingTable+` (token_hash, email, tenant_name, display_name, password_hash, expires_at, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		tokenHash,
+		email,
+		strings.TrimSpace(tenantName),
+		display,
+		hash,
+		now.Add(TTL),
+		now,
+	); err != nil {
 		return "", err
 	}
 	return token, nil
@@ -118,9 +134,18 @@ func restore(ctx context.Context, db identity.DBTX, p *Pending) error {
 	if p.DisplayName != "" {
 		display = &p.DisplayName
 	}
-	_, err := db.Exec(ctx, `INSERT INTO `+pendingTable+` (token_hash, email, tenant_name, display_name, password_hash, expires_at, created_at)
+	_, err := db.Exec(
+		ctx,
+		`INSERT INTO `+pendingTable+` (token_hash, email, tenant_name, display_name, password_hash, expires_at, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (token_hash) DO NOTHING`,
-		p.tokenHash, p.Email, p.TenantName, display, p.PasswordHash, p.expiresAt, p.createdAt)
+		p.tokenHash,
+		p.Email,
+		p.TenantName,
+		display,
+		p.PasswordHash,
+		p.expiresAt,
+		p.createdAt,
+	)
 	return err
 }
 

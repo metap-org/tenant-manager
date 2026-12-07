@@ -48,7 +48,12 @@ func (c *Client) do(ctx context.Context, method, path string, body any) (int, []
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+"/lifecycle"+path, rd)
+	req, err := http.NewRequestWithContext(
+		ctx,
+		method,
+		strings.TrimRight(c.BaseURL, "/")+"/lifecycle"+path,
+		rd,
+	)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -65,14 +70,24 @@ func (c *Client) do(ctx context.Context, method, path string, body any) (int, []
 	return res.StatusCode, b, err
 }
 
-func (c *Client) RequestDeletion(ctx context.Context, tenant uuid.UUID, _ time.Time, retention time.Duration) error {
+func (c *Client) RequestDeletion(
+	ctx context.Context,
+	tenant uuid.UUID,
+	_ time.Time,
+	retention time.Duration,
+) error {
 	status, _, err := c.do(ctx, http.MethodPost, "/tenants/"+tenant.String()+"/deletion",
 		map[string]int64{"retentionSeconds": int64(retention / time.Second)})
 	return result(status, err)
 }
 
 func (c *Client) CancelDeletion(ctx context.Context, tenant uuid.UUID, _ time.Time) error {
-	status, _, err := c.do(ctx, http.MethodPost, "/tenants/"+tenant.String()+"/deletion/cancel", nil)
+	status, _, err := c.do(
+		ctx,
+		http.MethodPost,
+		"/tenants/"+tenant.String()+"/deletion/cancel",
+		nil,
+	)
 	return result(status, err)
 }
 

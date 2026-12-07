@@ -92,7 +92,12 @@ func options() app.Options {
 			if secs := env.Int("TENANT_PURGE_INTERVAL_SECONDS", 3600); secs > 0 {
 				go lc.RunPurge(context.Background(), time.Duration(secs)*time.Second)
 			}
-			tenantmanager.Routes(&signup.Service{Pool: state.Pool, Provisioner: w.provisioner, TenantPool: w.router.PoolFor, Mailer: state.Mailer},
+			tenantmanager.Routes(&signup.Service{
+				Pool:        state.Pool,
+				Provisioner: w.provisioner,
+				TenantPool:  w.router.PoolFor,
+				Mailer:      state.Mailer,
+			},
 				resolve.New(state.Pool), lc, os.Getenv("LIFECYCLE_SECRET"))(r, state)
 		},
 	}
@@ -110,7 +115,10 @@ func wire(ctx context.Context, state *web.State) (*wiring, error) {
 		return nil, err
 	}
 	router := tenancy.NewRouterForRegistry(state.Pool, registry.New(state.Pool), store)
-	return &wiring{provisioner: p, router: router}, nil
+	return &wiring{
+		provisioner: p,
+		router:      router,
+	}, nil
 }
 
 // directory finds the caller's address among tenant-manager's own accounts.
@@ -131,7 +139,9 @@ func (w *wiring) directory(state *web.State) tenantmanager.Directory {
 func provisioner(ctx context.Context) (*provision.Provisioner, *dsn.Store, error) {
 	adminURL, template := os.Getenv("TENANT_ADMIN_DATABASE_URL"), os.Getenv("TENANT_DSN_TEMPLATE")
 	if adminURL == "" || template == "" {
-		return nil, nil, fmt.Errorf("TENANT_ADMIN_DATABASE_URL and TENANT_DSN_TEMPLATE are required")
+		return nil, nil, fmt.Errorf(
+			"TENANT_ADMIN_DATABASE_URL and TENANT_DSN_TEMPLATE are required",
+		)
 	}
 	admin, err := pgxpool.New(ctx, adminURL)
 	if err != nil {
@@ -145,5 +155,9 @@ func provisioner(ctx context.Context) (*provision.Provisioner, *dsn.Store, error
 	if dir := os.Getenv("PRODUCT_MIGRATIONS_DIR"); dir != "" {
 		product.FS = os.DirFS(dir)
 	}
-	return &provision.Provisioner{Admin: admin, DSN: store.For, Migrate: provision.ProductMigrations(product)}, store, nil
+	return &provision.Provisioner{
+		Admin:   admin,
+		DSN:     store.For,
+		Migrate: provision.ProductMigrations(product),
+	}, store, nil
 }

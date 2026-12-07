@@ -37,7 +37,11 @@ func Handler(s *Service, secret string) http.Handler {
 		if !ok {
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]string{"name": s.Name(r.Context(), id)}})
+		httpx.WriteJSON(
+			w,
+			http.StatusOK,
+			map[string]any{"data": map[string]string{"name": s.Name(r.Context(), id)}},
+		)
 	})
 	mux.HandleFunc("POST "+PathDeletion, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := tenantID(w, r)
@@ -51,10 +55,23 @@ func Handler(s *Service, secret string) http.Handler {
 			return
 		}
 		if body.RetentionSeconds <= 0 || body.RetentionSeconds > maxRetentionSecs {
-			httpx.WriteError(w, http.StatusBadRequest, errcode.ValidationFailed, "retentionSeconds must be between 1 and 366 days")
+			httpx.WriteError(
+				w,
+				http.StatusBadRequest,
+				errcode.ValidationFailed,
+				"retentionSeconds must be between 1 and 366 days",
+			)
 			return
 		}
-		finish(w, s.RequestDeletion(r.Context(), id, time.Now(), time.Duration(body.RetentionSeconds)*time.Second))
+		finish(
+			w,
+			s.RequestDeletion(
+				r.Context(),
+				id,
+				time.Now(),
+				time.Duration(body.RetentionSeconds)*time.Second,
+			),
+		)
 	})
 	mux.HandleFunc("POST "+PathCancel, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := tenantID(w, r)
@@ -66,14 +83,23 @@ func Handler(s *Service, secret string) http.Handler {
 	mux.HandleFunc("GET "+PathHostname, func(w http.ResponseWriter, r *http.Request) {
 		id, found, err := s.TenantForHostname(r.Context(), r.PathValue("host"))
 		if err != nil {
-			httpx.WriteError(w, http.StatusInternalServerError, errcode.InternalError, "lookup failed")
+			httpx.WriteError(
+				w,
+				http.StatusInternalServerError,
+				errcode.InternalError,
+				"lookup failed",
+			)
 			return
 		}
 		if !found {
 			httpx.WriteError(w, http.StatusNotFound, errcode.NotFound, "no such hostname")
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]string{"tenantId": id.String()}})
+		httpx.WriteJSON(
+			w,
+			http.StatusOK,
+			map[string]any{"data": map[string]string{"tenantId": id.String()}},
+		)
 	})
 	return authenticated(secret, mux)
 }
@@ -82,7 +108,12 @@ func authenticated(secret string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := httpx.BearerToken(r.Header.Get("Authorization"))
 		if secret == "" || !ok || !httpx.SecretEqual(token, secret) {
-			httpx.WriteError(w, http.StatusUnauthorized, errcode.Unauthorized, "a lifecycle secret is required")
+			httpx.WriteError(
+				w,
+				http.StatusUnauthorized,
+				errcode.Unauthorized,
+				"a lifecycle secret is required",
+			)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -92,7 +123,12 @@ func authenticated(secret string, next http.Handler) http.Handler {
 func tenantID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, errcode.ValidationFailed, "the tenant id is not a UUID")
+		httpx.WriteError(
+			w,
+			http.StatusBadRequest,
+			errcode.ValidationFailed,
+			"the tenant id is not a UUID",
+		)
 		return uuid.Nil, false
 	}
 	return id, true
@@ -105,6 +141,11 @@ func finish(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrState):
 		httpx.WriteError(w, http.StatusConflict, errcode.TenantInvalidState, err.Error())
 	default:
-		httpx.WriteError(w, http.StatusInternalServerError, errcode.InternalError, "the request failed")
+		httpx.WriteError(
+			w,
+			http.StatusInternalServerError,
+			errcode.InternalError,
+			"the request failed",
+		)
 	}
 }

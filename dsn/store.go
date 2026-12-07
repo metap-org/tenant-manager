@@ -35,7 +35,10 @@ func NewStore(template string, next secrets.Store) (*Store, error) {
 	if strings.Count(template, placeholder) != 1 {
 		return nil, fmt.Errorf("the DSN template must contain %s exactly once", placeholder)
 	}
-	return &Store{template: template, next: next}, nil
+	return &Store{
+		template: template,
+		next:     next,
+	}, nil
 }
 
 // For is the DSN of a tenant database, or an error for a name that is not one.

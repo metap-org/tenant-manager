@@ -23,10 +23,16 @@ import (
 //
 // With a non-empty lifecycleSecret, /lifecycle/* (package lifecycle) is also served, each request authenticated
 // by that shared secret rather than by a session.
-func Routes(signups *signup.Service, resolver *resolve.Resolver, lifecycleSvc *lifecycle.Service, lifecycleSecret string) web.Mount {
+func Routes(
+	signups *signup.Service,
+	resolver *resolve.Resolver,
+	lifecycleSvc *lifecycle.Service,
+	lifecycleSecret string,
+) web.Mount {
 	return func(r *web.Router, state *web.State) {
 		if lifecycleSecret != "" {
-			web.SelfAuth(r, state).Mount("/lifecycle", lifecycle.Handler(lifecycleSvc, lifecycleSecret))
+			web.SelfAuth(r, state).
+				Mount("/lifecycle", lifecycle.Handler(lifecycleSvc, lifecycleSecret))
 		}
 		pub := web.Public(r, state)
 		pub.Post("/signup/request", func(w http.ResponseWriter, req *http.Request) {
@@ -39,11 +45,21 @@ func Routes(signups *signup.Service, resolver *resolve.Resolver, lifecycleSvc *l
 			if !web.DecodeJSONBody(w, req, &body) {
 				return
 			}
-			if err := signups.Request(req.Context(), body.Email, body.Password, body.TenantName, body.DisplayName); err != nil {
+			if err := signups.Request(
+				req.Context(),
+				body.Email,
+				body.Password,
+				body.TenantName,
+				body.DisplayName,
+			); err != nil {
 				web.Error(w, signupError(err))
 				return
 			}
-			web.WriteJSON(w, http.StatusAccepted, map[string]any{"data": map[string]bool{"accepted": true}})
+			web.WriteJSON(
+				w,
+				http.StatusAccepted,
+				map[string]any{"data": map[string]bool{"accepted": true}},
+			)
 		})
 		pub.Post("/signup/verify", func(w http.ResponseWriter, req *http.Request) {
 			var body struct {
@@ -58,19 +74,29 @@ func Routes(signups *signup.Service, resolver *resolve.Resolver, lifecycleSvc *l
 				return
 			}
 			web.WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]string{
-				"tenantId": out.TenantID.String(), "memberId": out.MemberID.String(), "email": out.Email}})
+				"tenantId": out.TenantID.String(),
+				"memberId": out.MemberID.String(),
+				"email":    out.Email,
+			}})
 		})
 		pub.Get("/tenant/resolve", func(w http.ResponseWriter, req *http.Request) {
 			id, err := resolver.FromRequest(req)
 			if err != nil {
 				if errors.Is(err, resolve.ErrUnknown) {
-					web.Error(w, action.NewError(http.StatusNotFound, errcode.NotFound, "no such tenant"))
+					web.Error(
+						w,
+						action.NewError(http.StatusNotFound, errcode.NotFound, "no such tenant"),
+					)
 					return
 				}
 				web.Error(w, err)
 				return
 			}
-			web.WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]string{"tenantId": id.String()}})
+			web.WriteJSON(
+				w,
+				http.StatusOK,
+				map[string]any{"data": map[string]string{"tenantId": id.String()}},
+			)
 		})
 	}
 }
@@ -79,7 +105,9 @@ func signupError(err error) error {
 	switch {
 	case errors.Is(err, signup.ErrNameTaken):
 		return action.Conflict(errcode.ValidationFailed, err.Error())
-	case errors.Is(err, signup.ErrInvalidName), errors.Is(err, identity.ErrWeakPassword), errors.Is(err, identity.ErrInvalidEmail):
+	case errors.Is(err, signup.ErrInvalidName),
+		errors.Is(err, identity.ErrWeakPassword),
+		errors.Is(err, identity.ErrInvalidEmail):
 		return action.BadRequest(err.Error())
 	case errors.Is(err, signup.ErrLinkInvalid):
 		return action.BadRequest(err.Error())

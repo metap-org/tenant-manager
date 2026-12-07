@@ -38,13 +38,30 @@ func (r *Resolver) Resolve(ctx context.Context, host, header string) (uuid.UUID,
 		if err != nil {
 			return uuid.Nil, ErrUnknown
 		}
-		return r.byQuery(ctx, fmt.Sprintf(`SELECT id FROM %s WHERE id = $1 AND state = $2 AND deleted = false`, entities.TableName), id, entities.StateActive)
+		return r.byQuery(
+			ctx,
+			fmt.Sprintf(
+				`SELECT id FROM %s WHERE id = $1 AND state = $2 AND deleted = false`,
+				entities.TableName,
+			),
+			id,
+			entities.StateActive,
+		)
 	}
 	h, ok := tenancy.NormalizeHostname(host)
 	if !ok {
 		return uuid.Nil, ErrUnknown
 	}
-	return r.byQuery(ctx, fmt.Sprintf(`SELECT id FROM %s WHERE lower(%q) = $1 AND state = $2 AND deleted = false`, entities.TableName, entities.FieldHostname), h, entities.StateActive)
+	return r.byQuery(
+		ctx,
+		fmt.Sprintf(
+			`SELECT id FROM %s WHERE lower(%q) = $1 AND state = $2 AND deleted = false`,
+			entities.TableName,
+			entities.FieldHostname,
+		),
+		h,
+		entities.StateActive,
+	)
 }
 
 func (r *Resolver) byQuery(ctx context.Context, sql string, args ...any) (uuid.UUID, error) {
