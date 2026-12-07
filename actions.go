@@ -4,12 +4,10 @@ package tenantmanager
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 
 	"github.com/google/uuid"
 
 	"github.com/metap-org/metap/pkg/action"
-	"github.com/metap-org/metap/pkg/crud"
 	"github.com/metap-org/metap/pkg/kit/errcode"
 	"github.com/metap-org/metap/pkg/web"
 
@@ -27,8 +25,8 @@ var _ Provisioning = (*provision.Provisioner)(nil)
 
 // RegisterActions registers the actions the tenant entity declares: provision, and (when platform is not
 // nil) the platform admin's actions inside a tenant's database. directory finds the caller's address.
-func RegisterActions(p Provisioning, platform ...PlatformActions) func(*web.State, *crud.ActionRegistry) error {
-	return func(state *web.State, reg *crud.ActionRegistry) error {
+func RegisterActions(p Provisioning, platform ...PlatformActions) func(*web.State, *action.Registry) error {
+	return func(state *web.State, reg *action.Registry) error {
 		deps := state.ActionDeps()
 		deps.Records = state.Crud
 		if err := Provision(p).Register(reg, deps); err != nil {
@@ -56,11 +54,10 @@ type ProvisionResult struct {
 // marks the tenant active. A tenant that is not "provisioning" is refused. A failure leaves the
 // tenant provisioning, and the action can be run again.
 func Provision(p Provisioning) action.Action {
-	return action.Record(entities.Tenants, entities.ActionProvision,
+	return action.OnRecord(entities.Tenants, entities.ActionProvision,
 		func(ctx context.Context, a *action.Ctx, rec tenantRecord, _ action.None) (ProvisionResult, error) {
 			if rec.State != entities.StateProvisioning {
-				return ProvisionResult{}, crud.NewServiceErrorMsg(http.StatusConflict, errcode.InvalidTransition,
-					"only a tenant in state provisioning can be provisioned")
+				return ProvisionResult{}, action.Conflict(errcode.InvalidTransition, "only a tenant in state provisioning can be provisioned")
 			}
 			database, err := p.Provision(ctx, a.ID)
 			if err != nil {
@@ -68,7 +65,7 @@ func Provision(p Provisioning) action.Action {
 			}
 			active, _ := json.Marshal(entities.StateActive)
 			if _, err := a.Records.Update(ctx, entities.Tenants, a.ID, a.Current.Version,
-				crud.JsonObject{entities.FieldState: active}, a.RC, nil); err != nil {
+				action.Object{entities.FieldState: active}, a.RC, nil); err != nil {
 				return ProvisionResult{}, err
 			}
 			a.Audit("provision", a.ID, map[string]string{"database": database})

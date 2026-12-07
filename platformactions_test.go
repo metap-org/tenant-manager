@@ -13,7 +13,6 @@ import (
 	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/action/actiontest"
 	"github.com/metap-org/metap/pkg/auth/identity"
-	"github.com/metap-org/metap/pkg/crud"
 
 	"github.com/metap-org/tenant-manager/entities"
 	"github.com/metap-org/tenant-manager/platform"
@@ -73,7 +72,7 @@ func TestPlatformActionsRefuseATenantThatIsNotActive(t *testing.T) {
 	for _, state := range []string{entities.StateProvisioning, entities.StateSuspended, entities.StateDeleted} {
 		f := &fakeOps{}
 		res, _ := runPlatform(platformActions(f).StartSupportSession(), entities.ActionStartSupportSession, state, nil, nil)
-		se, ok := crud.AsServiceError(res.Err)
+		se, ok := action.AsError(res.Err)
 		require.True(t, ok, state)
 		assert.Equal(t, uint16(409), se.Status)
 		assert.Empty(t, f.started)
@@ -83,7 +82,7 @@ func TestPlatformActionsRefuseATenantThatIsNotActive(t *testing.T) {
 func TestAMissingGrantIsAConflictNotAnInternalError(t *testing.T) {
 	res, _ := runPlatform(platformActions(&fakeOps{grantErr: identity.ErrSupportGrantInactive}).StartSupportSession(),
 		entities.ActionStartSupportSession, entities.StateActive, nil, nil)
-	se, ok := crud.AsServiceError(res.Err)
+	se, ok := action.AsError(res.Err)
 	require.True(t, ok)
 	assert.Equal(t, uint16(409), se.Status)
 }
@@ -91,7 +90,7 @@ func TestAMissingGrantIsAConflictNotAnInternalError(t *testing.T) {
 func TestOwnerRecoveryRequestNeedsAMemberId(t *testing.T) {
 	a := platformActions(&fakeOps{}).RequestOwnerRecovery()
 	res, _ := runPlatform(a, entities.ActionRequestOwnerRecovery, entities.StateActive, map[string]any{"newOwnerMember": "nope", "reason": "x"}, nil)
-	se, ok := crud.AsServiceError(res.Err)
+	se, ok := action.AsError(res.Err)
 	require.True(t, ok)
 	assert.Equal(t, uint16(400), se.Status)
 
@@ -106,7 +105,7 @@ func TestOwnerRecoveryRequestNeedsAMemberId(t *testing.T) {
 
 func TestACompletionThatIsNotReadyIsRefused(t *testing.T) {
 	res, _ := runPlatform(platformActions(&fakeOps{}).CompleteOwnerRecovery(), entities.ActionCompleteOwnerRecovery, entities.StateActive, nil, nil)
-	assert.True(t, errors.Is(res.Err, identity.ErrRecoveryNotReady) || func() bool { se, ok := crud.AsServiceError(res.Err); return ok && se.Status == 409 }())
+	assert.True(t, errors.Is(res.Err, identity.ErrRecoveryNotReady) || func() bool { se, ok := action.AsError(res.Err); return ok && se.Status == 409 }())
 }
 
 func trimQuotes(s string) string {

@@ -13,7 +13,6 @@ import (
 	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/auth/identity"
 	"github.com/metap-org/metap/pkg/auth/mail"
-	"github.com/metap-org/metap/pkg/crud"
 	"github.com/metap-org/metap/pkg/kit/errcode"
 	"github.com/metap-org/metap/pkg/kit/standard"
 	"github.com/metap-org/metap/pkg/query"
@@ -67,7 +66,7 @@ type tenantState struct {
 
 func (p PlatformActions) active(rec tenantState) error {
 	if rec.State != entities.StateActive {
-		return crud.NewServiceErrorMsg(http.StatusConflict, errcode.InvalidTransition, "the tenant is not active")
+		return action.Conflict(errcode.InvalidTransition, "the tenant is not active")
 	}
 	return nil
 }
@@ -75,7 +74,7 @@ func (p PlatformActions) active(rec tenantState) error {
 func (p PlatformActions) caller(ctx context.Context, a *action.Ctx) (uuid.UUID, string, error) {
 	self, err := uuid.Parse(a.RC.UserID)
 	if err != nil {
-		return uuid.Nil, "", crud.NewServiceError(http.StatusForbidden, errcode.Forbidden)
+		return uuid.Nil, "", action.NewError(http.StatusForbidden, errcode.Forbidden, "")
 	}
 	email, err := p.Directory(ctx, a.Unit)
 	if err != nil {
@@ -95,7 +94,7 @@ type SupportSessionResult struct {
 
 // StartSupportSession is tm.tenants.startSupportSession.
 func (p PlatformActions) StartSupportSession() action.Action {
-	return action.Record(entities.Tenants, entities.ActionStartSupportSession,
+	return action.OnRecord(entities.Tenants, entities.ActionStartSupportSession,
 		func(ctx context.Context, a *action.Ctx, rec tenantState, _ action.None) (SupportSessionResult, error) {
 			if err := p.active(rec); err != nil {
 				return SupportSessionResult{}, err
@@ -134,14 +133,14 @@ type RecoveryResult struct {
 
 // RequestOwnerRecovery is tm.tenants.requestOwnerRecovery.
 func (p PlatformActions) RequestOwnerRecovery() action.Action {
-	return action.Record(entities.Tenants, entities.ActionRequestOwnerRecovery,
+	return action.OnRecord(entities.Tenants, entities.ActionRequestOwnerRecovery,
 		func(ctx context.Context, a *action.Ctx, rec tenantState, in RecoveryInput) (RecoveryResult, error) {
 			if err := p.active(rec); err != nil {
 				return RecoveryResult{}, err
 			}
 			newOwner, err := uuid.Parse(in.NewOwnerMember)
 			if err != nil {
-				return RecoveryResult{}, crud.NewServiceErrorMsg(http.StatusBadRequest, errcode.ValidationFailed, "`newOwnerMember` must be a member id")
+				return RecoveryResult{}, action.BadRequest("`newOwnerMember` must be a member id")
 			}
 			self, email, err := p.caller(ctx, a)
 			if err != nil {
@@ -166,7 +165,7 @@ func (p PlatformActions) RequestOwnerRecovery() action.Action {
 
 // CompleteOwnerRecovery is tm.tenants.completeOwnerRecovery.
 func (p PlatformActions) CompleteOwnerRecovery() action.Action {
-	return action.Record(entities.Tenants, entities.ActionCompleteOwnerRecovery,
+	return action.OnRecord(entities.Tenants, entities.ActionCompleteOwnerRecovery,
 		func(ctx context.Context, a *action.Ctx, rec tenantState, _ action.None) (RecoveryResult, error) {
 			if err := p.active(rec); err != nil {
 				return RecoveryResult{}, err
@@ -185,11 +184,11 @@ func (p PlatformActions) CompleteOwnerRecovery() action.Action {
 
 // CancelOwnerRecovery is tm.tenants.cancelOwnerRecovery.
 func (p PlatformActions) CancelOwnerRecovery() action.Action {
-	return action.Record(entities.Tenants, entities.ActionCancelOwnerRecovery,
+	return action.OnRecord(entities.Tenants, entities.ActionCancelOwnerRecovery,
 		func(ctx context.Context, a *action.Ctx, rec tenantState, _ action.None) (RecoveryResult, error) {
 			self, err := uuid.Parse(a.RC.UserID)
 			if err != nil {
-				return RecoveryResult{}, crud.NewServiceError(http.StatusForbidden, errcode.Forbidden)
+				return RecoveryResult{}, action.NewError(http.StatusForbidden, errcode.Forbidden, "")
 			}
 			r, err := p.Ops.CancelOwnerRecovery(ctx, a.ID, self)
 			if err != nil {
@@ -204,7 +203,7 @@ func (p PlatformActions) CancelOwnerRecovery() action.Action {
 }
 
 // Register registers the four platform actions.
-func (p PlatformActions) Register(reg *crud.ActionRegistry, deps action.Deps) error {
+func (p PlatformActions) Register(reg *action.Registry, deps action.Deps) error {
 	for _, act := range []action.Action{p.StartSupportSession(), p.RequestOwnerRecovery(), p.CompleteOwnerRecovery(), p.CancelOwnerRecovery()} {
 		if err := act.Register(reg, deps); err != nil {
 			return err
@@ -214,7 +213,7 @@ func (p PlatformActions) Register(reg *crud.ActionRegistry, deps action.Deps) er
 }
 
 func (p PlatformActions) ledger(ctx context.Context, a *action.Ctx, entity string, fields map[string]any) error {
-	data := crud.JsonObject{}
+	data := action.Object{}
 	for k, v := range fields {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -240,7 +239,7 @@ func (p PlatformActions) closeLedger(ctx context.Context, a *action.Ctx, state s
 		if string(row.Data[entities.FieldState]) != `"`+entities.RecoveryPending+`"` {
 			continue
 		}
-		if _, err := a.Records.Update(ctx, entities.OwnerRecoveries, row.ID, row.Version, crud.JsonObject{entities.FieldState: st}, a.RC, nil); err != nil {
+		if _, err := a.Records.Update(ctx, entities.OwnerRecoveries, row.ID, row.Version, action.Object{entities.FieldState: st}, a.RC, nil); err != nil {
 			return err
 		}
 	}
@@ -251,15 +250,15 @@ func (p PlatformActions) closeLedger(ctx context.Context, a *action.Ctx, state s
 func mapError(err error) error {
 	switch {
 	case errors.Is(err, identity.ErrSupportGrantInactive):
-		return crud.NewServiceErrorMsg(http.StatusConflict, errcode.Forbidden, "the tenant has no active support grant")
+		return action.Conflict(errcode.Forbidden, "the tenant has no active support grant")
 	case errors.Is(err, identity.ErrRecoveryPending):
-		return crud.NewServiceErrorMsg(http.StatusConflict, errcode.InvalidTransition, err.Error())
+		return action.Conflict(errcode.InvalidTransition, err.Error())
 	case errors.Is(err, identity.ErrRecoveryNotReady):
-		return crud.NewServiceErrorMsg(http.StatusConflict, errcode.InvalidTransition, err.Error())
+		return action.Conflict(errcode.InvalidTransition, err.Error())
 	case errors.Is(err, identity.ErrNoRecovery), errors.Is(err, identity.ErrNotFound):
-		return crud.NewServiceErrorMsg(http.StatusNotFound, errcode.NotFound, err.Error())
+		return action.NewError(http.StatusNotFound, errcode.NotFound, err.Error())
 	case errors.Is(err, identity.ErrSupportReason):
-		return crud.NewServiceErrorMsg(http.StatusBadRequest, errcode.ValidationFailed, err.Error())
+		return action.BadRequest(err.Error())
 	}
 	return err
 }
