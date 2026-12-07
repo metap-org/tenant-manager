@@ -40,13 +40,17 @@ type Provisioner struct {
 func (p *Provisioner) Provision(ctx context.Context, id uuid.UUID) (string, error) {
 	name := DatabaseName(id)
 	var exists bool
-	if err := p.Admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&exists); err != nil {
+	if err := p.Admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).
+		Scan(&exists); err != nil {
 		return "", fmt.Errorf("checking for database %s: %w", name, err)
 	}
 	if !exists {
 		// The name is derived from a uuid, so it is safe; it is quoted anyway because CREATE
 		// DATABASE takes no bind parameters.
-		if _, err := p.Admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+		if _, err := p.Admin.Exec(
+			ctx,
+			"CREATE DATABASE "+pgx.Identifier{name}.Sanitize(),
+		); err != nil {
 			return "", fmt.Errorf("creating database %s: %w", name, err)
 		}
 	}
@@ -64,7 +68,10 @@ func (p *Provisioner) Provision(ctx context.Context, id uuid.UUID) (string, erro
 // is never made on a tenant's behalf automatically.
 func (p *Provisioner) Drop(ctx context.Context, id uuid.UUID) error {
 	name := DatabaseName(id)
-	if _, err := p.Admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+	if _, err := p.Admin.Exec(
+		ctx,
+		"DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)",
+	); err != nil {
 		return fmt.Errorf("dropping database %s: %w", name, err)
 	}
 	return nil

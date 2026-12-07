@@ -57,7 +57,11 @@ func sessionExpiry(grantEnds, now time.Time) time.Time {
 // StartSupportSession creates a service account "Support: <email>" in the tenant holding exactly the
 // role of the tenant admin's newest active grant, with an API key that ends with the grant and at most
 // SupportSessionMaxHours from now. The tenant's admin can see the account in its own service-account list.
-func (s *Service) StartSupportSession(ctx context.Context, tenant, by uuid.UUID, byEmail string) (*SupportSession, error) {
+func (s *Service) StartSupportSession(
+	ctx context.Context,
+	tenant, by uuid.UUID,
+	byEmail string,
+) (*SupportSession, error) {
 	pool, err := s.Pool(ctx, tenant)
 	if err != nil {
 		return nil, err
@@ -86,24 +90,49 @@ func (s *Service) StartSupportSession(ctx context.Context, tenant, by uuid.UUID,
 		return nil, err
 	}
 	expires := sessionExpiry(grant.ExpiresAt, now)
-	token, key, err := identity.CreateAPIKey(ctx, tx, tenant, member.ID, "support session", &expires, nil, now)
+	token, key, err := identity.CreateAPIKey(
+		ctx,
+		tx,
+		tenant,
+		member.ID,
+		"support session",
+		&expires,
+		nil,
+		now,
+	)
 	if err != nil {
 		return nil, err
 	}
-	if err := identity.RecordSupportSession(ctx, tx, identity.SupportSession{GrantID: grant.ID, MemberID: member.ID,
-		KeyID: key.ID, StartedBy: by, StartedByEmail: byEmail, StartedAt: now}, tenant); err != nil {
+	if err := identity.RecordSupportSession(ctx, tx, identity.SupportSession{
+		GrantID:        grant.ID,
+		MemberID:       member.ID,
+		KeyID:          key.ID,
+		StartedBy:      by,
+		StartedByEmail: byEmail,
+		StartedAt:      now,
+	}, tenant); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return &SupportSession{GrantID: grant.ID, MemberID: member.ID, Role: grant.Role, Token: token, ExpiresAt: expires}, nil
+	return &SupportSession{
+		GrantID:   grant.ID,
+		MemberID:  member.ID,
+		Role:      grant.Role,
+		Token:     token,
+		ExpiresAt: expires,
+	}, nil
 }
 
 // RequestOwnerRecovery records that the platform wants newOwner (a member of the tenant) to become its owner.
 // It completes only after identity.OwnerRecoveryWait, during which the tenant's admins can cancel it. It returns
 // the recovery and the addresses of the tenant's admins, who should be told.
-func (s *Service) RequestOwnerRecovery(ctx context.Context, tenant, newOwner, by uuid.UUID, byEmail, reason string) (*identity.OwnerRecovery, []string, error) {
+func (s *Service) RequestOwnerRecovery(
+	ctx context.Context,
+	tenant, newOwner, by uuid.UUID,
+	byEmail, reason string,
+) (*identity.OwnerRecovery, []string, error) {
 	pool, err := s.Pool(ctx, tenant)
 	if err != nil {
 		return nil, nil, err
@@ -115,7 +144,16 @@ func (s *Service) RequestOwnerRecovery(ctx context.Context, tenant, newOwner, by
 	if m.Status != identity.StatusActive {
 		return nil, nil, fmt.Errorf("the new owner must be an active member")
 	}
-	r, err := identity.RequestOwnerRecovery(ctx, pool, tenant, newOwner, by, byEmail, reason, s.now())
+	r, err := identity.RequestOwnerRecovery(
+		ctx,
+		pool,
+		tenant,
+		newOwner,
+		by,
+		byEmail,
+		reason,
+		s.now(),
+	)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -124,7 +162,10 @@ func (s *Service) RequestOwnerRecovery(ctx context.Context, tenant, newOwner, by
 
 // CompleteOwnerRecovery moves the ownership once the waiting period has passed: the new owner becomes an
 // admin and the owner. It returns the recovery and the new owner's address.
-func (s *Service) CompleteOwnerRecovery(ctx context.Context, tenant uuid.UUID) (*identity.OwnerRecovery, error) {
+func (s *Service) CompleteOwnerRecovery(
+	ctx context.Context,
+	tenant uuid.UUID,
+) (*identity.OwnerRecovery, error) {
 	pool, err := s.Pool(ctx, tenant)
 	if err != nil {
 		return nil, err
@@ -138,7 +179,14 @@ func (s *Service) CompleteOwnerRecovery(ctx context.Context, tenant uuid.UUID) (
 	if err != nil {
 		return r, err
 	}
-	if err := rolestore.AssignRole(ctx, tx, tenant, r.NewOwnerMember, permission.RoleAdmin, nil); err != nil {
+	if err := rolestore.AssignRole(
+		ctx,
+		tx,
+		tenant,
+		r.NewOwnerMember,
+		permission.RoleAdmin,
+		nil,
+	); err != nil {
 		return nil, err
 	}
 	if err := identity.SetOwner(ctx, tx, tenant, r.NewOwnerMember); err != nil {
@@ -151,7 +199,10 @@ func (s *Service) CompleteOwnerRecovery(ctx context.Context, tenant uuid.UUID) (
 }
 
 // CancelOwnerRecovery cancels the pending recovery.
-func (s *Service) CancelOwnerRecovery(ctx context.Context, tenant, by uuid.UUID) (*identity.OwnerRecovery, error) {
+func (s *Service) CancelOwnerRecovery(
+	ctx context.Context,
+	tenant, by uuid.UUID,
+) (*identity.OwnerRecovery, error) {
 	pool, err := s.Pool(ctx, tenant)
 	if err != nil {
 		return nil, err

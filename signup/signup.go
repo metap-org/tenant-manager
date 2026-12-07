@@ -56,7 +56,10 @@ func (s *Service) now() time.Time {
 
 // Request records a pending signup and mails the link. It never says whether the address is known: an
 // address that asked too often gets no mail and the same answer.
-func (s *Service) Request(ctx context.Context, email, password, tenantName, displayName string) error {
+func (s *Service) Request(
+	ctx context.Context,
+	email, password, tenantName, displayName string,
+) error {
 	tenantName = strings.TrimSpace(tenantName)
 	if tenantName == "" || len(tenantName) > 200 {
 		return ErrInvalidName
@@ -74,8 +77,12 @@ func (s *Service) Request(ctx context.Context, email, password, tenantName, disp
 		return nil
 	}
 	to, _ := identity.NormalizeEmail(email)
-	if err := s.Mailer.SendSignupVerification(ctx, mail.SignupVerification{To: to, TenantName: tenantName,
-		Link: s.Mailer.Link("/signup/verify", token), ExpiresAt: now.Add(TTL)}); err != nil {
+	if err := s.Mailer.SendSignupVerification(ctx, mail.SignupVerification{
+		To:         to,
+		TenantName: tenantName,
+		Link:       s.Mailer.Link("/signup/verify", token),
+		ExpiresAt:  now.Add(TTL),
+	}); err != nil {
 		slog.Error("signup: sending the confirmation", standard.LogError, err)
 	}
 	return nil
@@ -113,8 +120,15 @@ func (s *Service) build(ctx context.Context, su *Pending) (*Registered, error) {
 		return nil, err
 	}
 	fail := func(cause error) (*Registered, error) {
-		if _, err := s.Pool.Exec(context.WithoutCancel(ctx), fmt.Sprintf(`UPDATE %s SET state = $2, deleted = true WHERE id = $1`, entities.TableName),
-			id, entities.StateDeleted); err != nil {
+		if _, err := s.Pool.Exec(
+			context.WithoutCancel(ctx),
+			fmt.Sprintf(
+				`UPDATE %s SET state = $2, deleted = true WHERE id = $1`,
+				entities.TableName,
+			),
+			id,
+			entities.StateDeleted,
+		); err != nil {
 			slog.Error("signup: marking the tenant deleted", standard.LogError, err)
 		}
 		return nil, cause
@@ -125,7 +139,12 @@ func (s *Service) build(ctx context.Context, su *Pending) (*Registered, error) {
 	}
 	// The router only serves an active tenant, so the tenant is activated before its first account is made;
 	// a failure from here on marks it deleted again.
-	if _, err := s.Pool.Exec(ctx, fmt.Sprintf(`UPDATE %s SET state = $2 WHERE id = $1`, entities.TableName), id, entities.StateActive); err != nil {
+	if _, err := s.Pool.Exec(
+		ctx,
+		fmt.Sprintf(`UPDATE %s SET state = $2 WHERE id = $1`, entities.TableName),
+		id,
+		entities.StateActive,
+	); err != nil {
 		return fail(err)
 	}
 	pool, err := s.TenantPool(ctx, id)
@@ -136,19 +155,31 @@ func (s *Service) build(ctx context.Context, su *Pending) (*Registered, error) {
 	if err != nil {
 		return fail(err)
 	}
-	return &Registered{TenantID: id, Database: database, MemberID: m.ID, Email: m.Email}, nil
+	return &Registered{
+		TenantID: id,
+		Database: database,
+		MemberID: m.ID,
+		Email:    m.Email,
+	}, nil
 }
 
 // firstAdmin creates the person's account in the tenant's own database with the admin role and makes them
 // the owner, all or nothing (metap's workspace.CreateFirstAdmin is the one definition of those steps).
-func (s *Service) firstAdmin(ctx context.Context, pool *pgxpool.Pool, tenant uuid.UUID, su *Pending) (*identity.Member, error) {
+func (s *Service) firstAdmin(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	tenant uuid.UUID,
+	su *Pending,
+) (*identity.Member, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	m, err := workspace.CreateFirstAdmin(ctx, tx, tenant, identity.NewMember{
-		Email: su.Email, DisplayName: su.DisplayName, PasswordHash: su.PasswordHash,
+		Email:        su.Email,
+		DisplayName:  su.DisplayName,
+		PasswordHash: su.PasswordHash,
 	})
 	if err != nil {
 		return nil, err
@@ -157,8 +188,13 @@ func (s *Service) firstAdmin(ctx context.Context, pool *pgxpool.Pool, tenant uui
 }
 
 func (s *Service) insertTenant(ctx context.Context, id uuid.UUID, name string) error {
-	_, err := s.Pool.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (id, name, state) VALUES ($1, $2, $3)`, entities.TableName),
-		id, name, entities.StateProvisioning)
+	_, err := s.Pool.Exec(
+		ctx,
+		fmt.Sprintf(`INSERT INTO %s (id, name, state) VALUES ($1, $2, $3)`, entities.TableName),
+		id,
+		name,
+		entities.StateProvisioning,
+	)
 	var pe interface{ SQLState() string }
 	if errors.As(err, &pe) && pe.SQLState() == "23505" {
 		return ErrNameTaken

@@ -24,43 +24,94 @@ type fakeOps struct {
 	recovery *identity.OwnerRecovery
 }
 
-func (f *fakeOps) StartSupportSession(_ context.Context, tenant, _ uuid.UUID, _ string) (*platform.SupportSession, error) {
+func (f *fakeOps) StartSupportSession(
+	_ context.Context,
+	tenant, _ uuid.UUID,
+	_ string,
+) (*platform.SupportSession, error) {
 	if f.grantErr != nil {
 		return nil, f.grantErr
 	}
 	f.started = append(f.started, tenant)
-	return &platform.SupportSession{GrantID: uuid.New(), MemberID: uuid.New(), Role: "analyst", Token: "mk_x", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	return &platform.SupportSession{
+		GrantID:   uuid.New(),
+		MemberID:  uuid.New(),
+		Role:      "analyst",
+		Token:     "mk_x",
+		ExpiresAt: time.Now().Add(time.Hour),
+	}, nil
 }
-func (f *fakeOps) RequestOwnerRecovery(_ context.Context, _, newOwner, _ uuid.UUID, _, _ string) (*identity.OwnerRecovery, []string, error) {
-	f.recovery = &identity.OwnerRecovery{NewOwnerMember: newOwner, EffectiveAt: time.Now().Add(72 * time.Hour)}
+
+func (f *fakeOps) RequestOwnerRecovery(
+	_ context.Context,
+	_, newOwner, _ uuid.UUID,
+	_, _ string,
+) (*identity.OwnerRecovery, []string, error) {
+	f.recovery = &identity.OwnerRecovery{
+		NewOwnerMember: newOwner,
+		EffectiveAt:    time.Now().Add(72 * time.Hour),
+	}
 	return f.recovery, []string{"admin@acme.io"}, nil
 }
-func (f *fakeOps) CompleteOwnerRecovery(context.Context, uuid.UUID) (*identity.OwnerRecovery, error) {
+
+func (f *fakeOps) CompleteOwnerRecovery(
+	context.Context,
+	uuid.UUID,
+) (*identity.OwnerRecovery, error) {
 	return nil, identity.ErrRecoveryNotReady
 }
-func (f *fakeOps) CancelOwnerRecovery(context.Context, uuid.UUID, uuid.UUID) (*identity.OwnerRecovery, error) {
+
+func (f *fakeOps) CancelOwnerRecovery(
+	context.Context,
+	uuid.UUID,
+	uuid.UUID,
+) (*identity.OwnerRecovery, error) {
 	return &identity.OwnerRecovery{EffectiveAt: time.Now()}, nil
 }
 
 func platformActions(f *fakeOps) PlatformActions {
-	return PlatformActions{Ops: f, Directory: func(context.Context, *action.Unit) (string, error) { return "root@platform.io", nil }}
+	return PlatformActions{
+		Ops:       f,
+		Directory: func(context.Context, *action.Unit) (string, error) { return "root@platform.io", nil },
+	}
 }
 
-func runPlatform(a action.Action, name string, state string, input map[string]any, seed func(*actiontest.Records)) (actiontest.Result, uuid.UUID) {
+func runPlatform(
+	a action.Action,
+	name string,
+	state string,
+	input map[string]any,
+	seed func(*actiontest.Records),
+) (actiontest.Result, uuid.UUID) {
 	id := uuid.New()
-	res := actiontest.Run(a, actiontest.Call(entities.Tenants, name, id, input, actiontest.Caller(entities.RolePlatformAdmin)),
+	res := actiontest.Run(
+		a,
+		actiontest.Call(
+			entities.Tenants,
+			name,
+			id,
+			input,
+			actiontest.Caller(entities.RolePlatformAdmin),
+		),
 		func(r *actiontest.Records) {
 			r.Store(entities.Tenants, id, map[string]any{"name": "acme", "state": state})
 			if seed != nil {
 				seed(r)
 			}
-		})
+		},
+	)
 	return res, id
 }
 
 func TestSupportSessionIsRecordedInTheLedgerAndAnswersTheKeyOnce(t *testing.T) {
 	f := &fakeOps{}
-	res, id := runPlatform(platformActions(f).StartSupportSession(), entities.ActionStartSupportSession, entities.StateActive, nil, nil)
+	res, id := runPlatform(
+		platformActions(f).StartSupportSession(),
+		entities.ActionStartSupportSession,
+		entities.StateActive,
+		nil,
+		nil,
+	)
 	require.NoError(t, res.Err)
 	assert.Equal(t, []uuid.UUID{id}, f.started)
 	assert.Contains(t, string(res.Out["token"]), "mk_x")
@@ -71,7 +122,13 @@ func TestSupportSessionIsRecordedInTheLedgerAndAnswersTheKeyOnce(t *testing.T) {
 func TestPlatformActionsRefuseATenantThatIsNotActive(t *testing.T) {
 	for _, state := range []string{entities.StateProvisioning, entities.StateSuspended, entities.StateDeleted} {
 		f := &fakeOps{}
-		res, _ := runPlatform(platformActions(f).StartSupportSession(), entities.ActionStartSupportSession, state, nil, nil)
+		res, _ := runPlatform(
+			platformActions(f).StartSupportSession(),
+			entities.ActionStartSupportSession,
+			state,
+			nil,
+			nil,
+		)
 		se, ok := action.AsError(res.Err)
 		require.True(t, ok, state)
 		assert.Equal(t, uint16(409), se.Status)
@@ -80,8 +137,13 @@ func TestPlatformActionsRefuseATenantThatIsNotActive(t *testing.T) {
 }
 
 func TestAMissingGrantIsAConflictNotAnInternalError(t *testing.T) {
-	res, _ := runPlatform(platformActions(&fakeOps{grantErr: identity.ErrSupportGrantInactive}).StartSupportSession(),
-		entities.ActionStartSupportSession, entities.StateActive, nil, nil)
+	res, _ := runPlatform(
+		platformActions(&fakeOps{grantErr: identity.ErrSupportGrantInactive}).StartSupportSession(),
+		entities.ActionStartSupportSession,
+		entities.StateActive,
+		nil,
+		nil,
+	)
 	se, ok := action.AsError(res.Err)
 	require.True(t, ok)
 	assert.Equal(t, uint16(409), se.Status)
@@ -89,14 +151,25 @@ func TestAMissingGrantIsAConflictNotAnInternalError(t *testing.T) {
 
 func TestOwnerRecoveryRequestNeedsAMemberId(t *testing.T) {
 	a := platformActions(&fakeOps{}).RequestOwnerRecovery()
-	res, _ := runPlatform(a, entities.ActionRequestOwnerRecovery, entities.StateActive, map[string]any{"newOwnerMember": "nope", "reason": "x"}, nil)
+	res, _ := runPlatform(
+		a,
+		entities.ActionRequestOwnerRecovery,
+		entities.StateActive,
+		map[string]any{"newOwnerMember": "nope", "reason": "x"},
+		nil,
+	)
 	se, ok := action.AsError(res.Err)
 	require.True(t, ok)
 	assert.Equal(t, uint16(400), se.Status)
 
 	f := &fakeOps{}
-	res, _ = runPlatform(platformActions(f).RequestOwnerRecovery(), entities.ActionRequestOwnerRecovery, entities.StateActive,
-		map[string]any{"newOwnerMember": uuid.NewString(), "reason": "owner left"}, nil)
+	res, _ = runPlatform(
+		platformActions(f).RequestOwnerRecovery(),
+		entities.ActionRequestOwnerRecovery,
+		entities.StateActive,
+		map[string]any{"newOwnerMember": uuid.NewString(), "reason": "owner left"},
+		nil,
+	)
 	require.NoError(t, res.Err)
 	assert.Equal(t, entities.RecoveryPending, trimQuotes(string(res.Out["state"])))
 	require.Len(t, res.Records.Writes, 1)
@@ -104,8 +177,18 @@ func TestOwnerRecoveryRequestNeedsAMemberId(t *testing.T) {
 }
 
 func TestACompletionThatIsNotReadyIsRefused(t *testing.T) {
-	res, _ := runPlatform(platformActions(&fakeOps{}).CompleteOwnerRecovery(), entities.ActionCompleteOwnerRecovery, entities.StateActive, nil, nil)
-	assert.True(t, errors.Is(res.Err, identity.ErrRecoveryNotReady) || func() bool { se, ok := action.AsError(res.Err); return ok && se.Status == 409 }())
+	res, _ := runPlatform(
+		platformActions(&fakeOps{}).CompleteOwnerRecovery(),
+		entities.ActionCompleteOwnerRecovery,
+		entities.StateActive,
+		nil,
+		nil,
+	)
+	assert.True(
+		t,
+		errors.Is(res.Err, identity.ErrRecoveryNotReady) ||
+			func() bool { se, ok := action.AsError(res.Err); return ok && se.Status == 409 }(),
+	)
 }
 
 func trimQuotes(s string) string {

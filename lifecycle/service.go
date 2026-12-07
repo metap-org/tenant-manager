@@ -37,12 +37,22 @@ func (s *Service) table() string { return entities.TableName }
 
 // RequestDeletion suspends an active tenant and schedules its deletion for now+retention. A tenant with a
 // deletion already scheduled, or one that is not active, is refused (ErrState).
-func (s *Service) RequestDeletion(ctx context.Context, tenant uuid.UUID, now time.Time, retention time.Duration) error {
+func (s *Service) RequestDeletion(
+	ctx context.Context,
+	tenant uuid.UUID,
+	now time.Time,
+	retention time.Duration,
+) error {
 	tag, err := s.Pool.Exec(ctx, fmt.Sprintf(
 		`UPDATE %s SET %q = $2, %q = $3, %q = $4, updated_at = now(), version = version + 1
 		 WHERE id = $1 AND deleted = false AND %q = $5 AND %q IS NULL`,
-		s.table(), entities.FieldState, entities.FieldDeletionRequestedAt, entities.FieldDeletionEffectiveAt,
-		entities.FieldState, entities.FieldDeletionEffectiveAt),
+		s.table(),
+		entities.FieldState,
+		entities.FieldDeletionRequestedAt,
+		entities.FieldDeletionEffectiveAt,
+		entities.FieldState,
+		entities.FieldDeletionEffectiveAt,
+	),
 		tenant, entities.StateSuspended, now, now.Add(retention), entities.StateActive)
 	if err != nil {
 		return err
@@ -58,8 +68,13 @@ func (s *Service) CancelDeletion(ctx context.Context, tenant uuid.UUID, now time
 	tag, err := s.Pool.Exec(ctx, fmt.Sprintf(
 		`UPDATE %s SET %q = $2, %q = NULL, %q = NULL, updated_at = now(), version = version + 1
 		 WHERE id = $1 AND deleted = false AND %q = $3 AND %q > $4`,
-		s.table(), entities.FieldState, entities.FieldDeletionRequestedAt, entities.FieldDeletionEffectiveAt,
-		entities.FieldState, entities.FieldDeletionEffectiveAt),
+		s.table(),
+		entities.FieldState,
+		entities.FieldDeletionRequestedAt,
+		entities.FieldDeletionEffectiveAt,
+		entities.FieldState,
+		entities.FieldDeletionEffectiveAt,
+	),
 		tenant, entities.StateActive, entities.StateSuspended, now)
 	if err != nil {
 		return err
@@ -97,7 +112,12 @@ func (s *Service) PurgeDue(ctx context.Context, now time.Time) ([]uuid.UUID, err
 	rows, err := s.Pool.Query(ctx, fmt.Sprintf(
 		`UPDATE %s SET %q = $2, deleted = true, updated_at = now(), version = version + 1
 		 WHERE deleted = false AND %q = $3 AND %q IS NOT NULL AND %q <= $1 RETURNING id`,
-		s.table(), entities.FieldState, entities.FieldState, entities.FieldDeletionEffectiveAt, entities.FieldDeletionEffectiveAt),
+		s.table(),
+		entities.FieldState,
+		entities.FieldState,
+		entities.FieldDeletionEffectiveAt,
+		entities.FieldDeletionEffectiveAt,
+	),
 		now, entities.StateDeleted, entities.StateSuspended)
 	if err != nil {
 		return nil, err

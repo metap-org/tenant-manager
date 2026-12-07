@@ -25,7 +25,10 @@ var _ Provisioning = (*provision.Provisioner)(nil)
 
 // RegisterActions registers the actions the tenant entity declares: provision, and (when platform is not
 // nil) the platform admin's actions inside a tenant's database. directory finds the caller's address.
-func RegisterActions(p Provisioning, platform ...PlatformActions) func(*web.State, *action.Registry) error {
+func RegisterActions(
+	p Provisioning,
+	platform ...PlatformActions,
+) func(*web.State, *action.Registry) error {
 	return func(state *web.State, reg *action.Registry) error {
 		deps := state.ActionDeps()
 		deps.Records = state.Crud
@@ -54,10 +57,15 @@ type ProvisionResult struct {
 // marks the tenant active. A tenant that is not "provisioning" is refused. A failure leaves the
 // tenant provisioning, and the action can be run again.
 func Provision(p Provisioning) action.Action {
-	return action.OnRecord(entities.Tenants, entities.ActionProvision,
+	return action.OnRecord(
+		entities.Tenants,
+		entities.ActionProvision,
 		func(ctx context.Context, a *action.Ctx, rec tenantRecord, _ action.None) (ProvisionResult, error) {
 			if rec.State != entities.StateProvisioning {
-				return ProvisionResult{}, action.Conflict(errcode.InvalidTransition, "only a tenant in state provisioning can be provisioned")
+				return ProvisionResult{}, action.Conflict(
+					errcode.InvalidTransition,
+					"only a tenant in state provisioning can be provisioned",
+				)
 			}
 			database, err := p.Provision(ctx, a.ID)
 			if err != nil {
@@ -70,5 +78,6 @@ func Provision(p Provisioning) action.Action {
 			}
 			a.Audit("provision", a.ID, map[string]string{"database": database})
 			return ProvisionResult{Database: database}, nil
-		})
+		},
+	)
 }

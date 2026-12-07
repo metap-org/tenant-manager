@@ -37,7 +37,10 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	ctx := context.Background()
 	pool := testkit.NewPostgres(t)
-	_, err := dbmigrate.Product{Name: "tenant-manager", FS: migrations.FS}.Up(ctx, pool)
+	_, err := dbmigrate.Product{
+		Name: "tenant-manager",
+		FS:   migrations.FS,
+	}.Up(ctx, pool)
 	require.NoError(t, err)
 
 	base, err := url.Parse(testkit.NewDatabaseURL(t))
@@ -49,9 +52,18 @@ func newWorld(t *testing.T) *world {
 	require.NoError(t, err)
 	t.Cleanup(admin.Close)
 
-	p := &provision.Provisioner{Admin: admin, DSN: store.For, Migrate: provision.ProductMigrations(dbmigrate.Product{})}
+	p := &provision.Provisioner{
+		Admin:   admin,
+		DSN:     store.For,
+		Migrate: provision.ProductMigrations(dbmigrate.Product{}),
+	}
 	router := tenancy.NewRouter(pool, tenancy.NewRegistryCache(registry.New(pool)), store)
-	return &world{pool: pool, provisioner: p, store: store, router: router}
+	return &world{
+		pool:        pool,
+		provisioner: p,
+		store:       store,
+		router:      router,
+	}
 }
 
 func (w *world) addTenant(t *testing.T, state string) uuid.UUID {
@@ -91,7 +103,10 @@ func TestEachTenantIsServedFromItsOwnDatabase(t *testing.T) {
 	pool, err := w.router.PoolFor(ctx, a)
 	require.NoError(t, err)
 	var has bool
-	require.NoError(t, pool.QueryRow(ctx, `SELECT to_regclass('meta_users') IS NOT NULL`).Scan(&has))
+	require.NoError(
+		t,
+		pool.QueryRow(ctx, `SELECT to_regclass('meta_users') IS NOT NULL`).Scan(&has),
+	)
 	assert.True(t, has)
 }
 
@@ -149,5 +164,12 @@ func TestTheRegistryListsOnlyTenantsThatHaveADatabaseToVisit(t *testing.T) {
 		assert.Equal(t, provision.DatabaseName(s.ID), s.Strategy.DsnSecretRef)
 		assert.False(t, s.CreatedAt.IsZero())
 	}
-	assert.Equal(t, map[uuid.UUID]tenancy.TenantStatus{active: tenancy.StatusActive, suspended: tenancy.StatusSuspended}, got)
+	assert.Equal(
+		t,
+		map[uuid.UUID]tenancy.TenantStatus{
+			active:    tenancy.StatusActive,
+			suspended: tenancy.StatusSuspended,
+		},
+		got,
+	)
 }

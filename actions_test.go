@@ -29,11 +29,19 @@ func (f *fakeProvisioning) Provision(_ context.Context, id uuid.UUID) (string, e
 
 func run(f *fakeProvisioning, state string) (actiontest.Result, uuid.UUID) {
 	id := uuid.New()
-	res := actiontest.Run(Provision(f),
-		actiontest.Call(entities.Tenants, entities.ActionProvision, id, nil, actiontest.Caller(permission.RoleAdmin)),
+	res := actiontest.Run(
+		Provision(f),
+		actiontest.Call(
+			entities.Tenants,
+			entities.ActionProvision,
+			id,
+			nil,
+			actiontest.Caller(permission.RoleAdmin),
+		),
 		func(r *actiontest.Records) {
 			r.Store(entities.Tenants, id, map[string]any{"name": "acme", "state": state})
-		})
+		},
+	)
 	return res, id
 }
 
@@ -63,5 +71,9 @@ func TestAFailedProvisionLeavesTheTenantProvisioning(t *testing.T) {
 	f := &fakeProvisioning{err: errors.New("no space")}
 	res, _ := run(f, entities.StateProvisioning)
 	require.Error(t, res.Err)
-	assert.Empty(t, res.Records.Writes, "the tenant stays provisioning so the action can be run again")
+	assert.Empty(
+		t,
+		res.Records.Writes,
+		"the tenant stays provisioning so the action can be run again",
+	)
 }

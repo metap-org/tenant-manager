@@ -23,8 +23,16 @@ import (
 
 // PlatformOps is what the platform actions need of the tenant's database (*platform.Service).
 type PlatformOps interface {
-	StartSupportSession(ctx context.Context, tenant, by uuid.UUID, byEmail string) (*platform.SupportSession, error)
-	RequestOwnerRecovery(ctx context.Context, tenant, newOwner, by uuid.UUID, byEmail, reason string) (*identity.OwnerRecovery, []string, error)
+	StartSupportSession(
+		ctx context.Context,
+		tenant, by uuid.UUID,
+		byEmail string,
+	) (*platform.SupportSession, error)
+	RequestOwnerRecovery(
+		ctx context.Context,
+		tenant, newOwner, by uuid.UUID,
+		byEmail, reason string,
+	) (*identity.OwnerRecovery, []string, error)
 	CompleteOwnerRecovery(ctx context.Context, tenant uuid.UUID) (*identity.OwnerRecovery, error)
 	CancelOwnerRecovery(ctx context.Context, tenant, by uuid.UUID) (*identity.OwnerRecovery, error)
 }
@@ -94,7 +102,9 @@ type SupportSessionResult struct {
 
 // StartSupportSession is tm.tenants.startSupportSession.
 func (p PlatformActions) StartSupportSession() action.Action {
-	return action.OnRecord(entities.Tenants, entities.ActionStartSupportSession,
+	return action.OnRecord(
+		entities.Tenants,
+		entities.ActionStartSupportSession,
 		func(ctx context.Context, a *action.Ctx, rec tenantState, _ action.None) (SupportSessionResult, error) {
 			if err := p.active(rec); err != nil {
 				return SupportSessionResult{}, err
@@ -108,15 +118,25 @@ func (p PlatformActions) StartSupportSession() action.Action {
 				return SupportSessionResult{}, mapError(err)
 			}
 			if err := p.ledger(ctx, a, entities.SupportSessions, map[string]any{
-				entities.FieldTenantRef: a.ID, entities.FieldGrantID: s.GrantID, entities.FieldMemberID: s.MemberID,
-				entities.FieldStartedBy: email, entities.FieldRole: s.Role, entities.FieldExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339),
+				entities.FieldTenantRef: a.ID,
+				entities.FieldGrantID:   s.GrantID,
+				entities.FieldMemberID:  s.MemberID,
+				entities.FieldStartedBy: email,
+				entities.FieldRole:      s.Role,
+				entities.FieldExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339),
 			}); err != nil {
 				return SupportSessionResult{}, err
 			}
 			a.Audit("startSupportSession", a.ID, map[string]string{"by": email, "role": s.Role})
-			return SupportSessionResult{Token: s.Token, ExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339), Role: s.Role,
-				GrantID: s.GrantID.String(), MemberID: s.MemberID.String()}, nil
-		})
+			return SupportSessionResult{
+				Token:     s.Token,
+				ExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339),
+				Role:      s.Role,
+				GrantID:   s.GrantID.String(),
+				MemberID:  s.MemberID.String(),
+			}, nil
+		},
+	)
 }
 
 // RecoveryInput is the input of requestOwnerRecovery.
@@ -133,7 +153,9 @@ type RecoveryResult struct {
 
 // RequestOwnerRecovery is tm.tenants.requestOwnerRecovery.
 func (p PlatformActions) RequestOwnerRecovery() action.Action {
-	return action.OnRecord(entities.Tenants, entities.ActionRequestOwnerRecovery,
+	return action.OnRecord(
+		entities.Tenants,
+		entities.ActionRequestOwnerRecovery,
 		func(ctx context.Context, a *action.Ctx, rec tenantState, in RecoveryInput) (RecoveryResult, error) {
 			if err := p.active(rec); err != nil {
 				return RecoveryResult{}, err
@@ -146,26 +168,47 @@ func (p PlatformActions) RequestOwnerRecovery() action.Action {
 			if err != nil {
 				return RecoveryResult{}, err
 			}
-			r, admins, err := p.Ops.RequestOwnerRecovery(ctx, a.ID, newOwner, self, email, in.Reason)
+			r, admins, err := p.Ops.RequestOwnerRecovery(
+				ctx,
+				a.ID,
+				newOwner,
+				self,
+				email,
+				in.Reason,
+			)
 			if err != nil {
 				return RecoveryResult{}, mapError(err)
 			}
 			if err := p.ledger(ctx, a, entities.OwnerRecoveries, map[string]any{
-				entities.FieldTenantRef: a.ID, entities.FieldNewOwnerMember: newOwner, entities.FieldReason: in.Reason,
-				entities.FieldRequestedBy: email, entities.FieldEffectiveAt: r.EffectiveAt.UTC().Format(time.RFC3339),
-				entities.FieldState: entities.RecoveryPending,
+				entities.FieldTenantRef:      a.ID,
+				entities.FieldNewOwnerMember: newOwner,
+				entities.FieldReason:         in.Reason,
+				entities.FieldRequestedBy:    email,
+				entities.FieldEffectiveAt:    r.EffectiveAt.UTC().Format(time.RFC3339),
+				entities.FieldState:          entities.RecoveryPending,
 			}); err != nil {
 				return RecoveryResult{}, err
 			}
-			p.Notify.send(ctx, admins, mail.OwnerRecoveryNotice{NewOwner: newOwner.String(), RequestedBy: email, Reason: in.Reason, EffectiveAt: r.EffectiveAt})
+			p.Notify.send(ctx, admins, mail.OwnerRecoveryNotice{
+				NewOwner:    newOwner.String(),
+				RequestedBy: email,
+				Reason:      in.Reason,
+				EffectiveAt: r.EffectiveAt,
+			})
 			a.Audit("requestOwnerRecovery", a.ID, map[string]string{"by": email})
-			return RecoveryResult{State: entities.RecoveryPending, EffectiveAt: r.EffectiveAt.UTC().Format(time.RFC3339)}, nil
-		})
+			return RecoveryResult{
+				State:       entities.RecoveryPending,
+				EffectiveAt: r.EffectiveAt.UTC().Format(time.RFC3339),
+			}, nil
+		},
+	)
 }
 
 // CompleteOwnerRecovery is tm.tenants.completeOwnerRecovery.
 func (p PlatformActions) CompleteOwnerRecovery() action.Action {
-	return action.OnRecord(entities.Tenants, entities.ActionCompleteOwnerRecovery,
+	return action.OnRecord(
+		entities.Tenants,
+		entities.ActionCompleteOwnerRecovery,
 		func(ctx context.Context, a *action.Ctx, rec tenantState, _ action.None) (RecoveryResult, error) {
 			if err := p.active(rec); err != nil {
 				return RecoveryResult{}, err
@@ -177,18 +220,32 @@ func (p PlatformActions) CompleteOwnerRecovery() action.Action {
 			if err := p.closeLedger(ctx, a, entities.RecoveryCompleted); err != nil {
 				return RecoveryResult{}, err
 			}
-			a.Audit("completeOwnerRecovery", a.ID, map[string]string{"newOwner": r.NewOwnerMember.String()})
-			return RecoveryResult{State: entities.RecoveryCompleted, EffectiveAt: r.EffectiveAt.UTC().Format(time.RFC3339)}, nil
-		})
+			a.Audit(
+				"completeOwnerRecovery",
+				a.ID,
+				map[string]string{"newOwner": r.NewOwnerMember.String()},
+			)
+			return RecoveryResult{
+				State:       entities.RecoveryCompleted,
+				EffectiveAt: r.EffectiveAt.UTC().Format(time.RFC3339),
+			}, nil
+		},
+	)
 }
 
 // CancelOwnerRecovery is tm.tenants.cancelOwnerRecovery.
 func (p PlatformActions) CancelOwnerRecovery() action.Action {
-	return action.OnRecord(entities.Tenants, entities.ActionCancelOwnerRecovery,
+	return action.OnRecord(
+		entities.Tenants,
+		entities.ActionCancelOwnerRecovery,
 		func(ctx context.Context, a *action.Ctx, rec tenantState, _ action.None) (RecoveryResult, error) {
 			self, err := uuid.Parse(a.RC.UserID)
 			if err != nil {
-				return RecoveryResult{}, action.NewError(http.StatusForbidden, errcode.Forbidden, "")
+				return RecoveryResult{}, action.NewError(
+					http.StatusForbidden,
+					errcode.Forbidden,
+					"",
+				)
 			}
 			r, err := p.Ops.CancelOwnerRecovery(ctx, a.ID, self)
 			if err != nil {
@@ -198,8 +255,12 @@ func (p PlatformActions) CancelOwnerRecovery() action.Action {
 				return RecoveryResult{}, err
 			}
 			a.Audit("cancelOwnerRecovery", a.ID, nil)
-			return RecoveryResult{State: entities.RecoveryCancelled, EffectiveAt: r.EffectiveAt.UTC().Format(time.RFC3339)}, nil
-		})
+			return RecoveryResult{
+				State:       entities.RecoveryCancelled,
+				EffectiveAt: r.EffectiveAt.UTC().Format(time.RFC3339),
+			}, nil
+		},
+	)
 }
 
 // Register registers the four platform actions.
@@ -212,7 +273,12 @@ func (p PlatformActions) Register(reg *action.Registry, deps action.Deps) error 
 	return nil
 }
 
-func (p PlatformActions) ledger(ctx context.Context, a *action.Ctx, entity string, fields map[string]any) error {
+func (p PlatformActions) ledger(
+	ctx context.Context,
+	a *action.Ctx,
+	entity string,
+	fields map[string]any,
+) error {
 	data := action.Object{}
 	for k, v := range fields {
 		b, err := json.Marshal(v)
@@ -229,8 +295,16 @@ func (p PlatformActions) ledger(ctx context.Context, a *action.Ctx, entity strin
 func (p PlatformActions) closeLedger(ctx context.Context, a *action.Ctx, state string) error {
 	tenant, _ := json.Marshal(a.ID)
 	_ = tenant
-	res, err := a.Records.List(ctx, entities.OwnerRecoveries, query.ListInput{Limit: 50, Filters: [][2]string{
-		{entities.FieldTenantRef, a.ID.String()}, {entities.FieldState, entities.RecoveryPending}}}, a.RC)
+	res, err := a.Records.List(ctx, entities.OwnerRecoveries, query.ListInput{
+		Limit: 50,
+		Filters: [][2]string{
+			{
+				entities.FieldTenantRef,
+				a.ID.String(),
+			},
+			{entities.FieldState, entities.RecoveryPending},
+		},
+	}, a.RC)
 	if err != nil {
 		return err
 	}
@@ -239,7 +313,15 @@ func (p PlatformActions) closeLedger(ctx context.Context, a *action.Ctx, state s
 		if string(row.Data[entities.FieldState]) != `"`+entities.RecoveryPending+`"` {
 			continue
 		}
-		if _, err := a.Records.Update(ctx, entities.OwnerRecoveries, row.ID, row.Version, action.Object{entities.FieldState: st}, a.RC, nil); err != nil {
+		if _, err := a.Records.Update(
+			ctx,
+			entities.OwnerRecoveries,
+			row.ID,
+			row.Version,
+			action.Object{entities.FieldState: st},
+			a.RC,
+			nil,
+		); err != nil {
 			return err
 		}
 	}
