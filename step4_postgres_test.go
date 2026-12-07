@@ -160,11 +160,13 @@ func tenantWithGrant(t *testing.T, w *world) (*signup.Registered, *platform.Serv
 	_, err = identity.CreateSupportGrant(
 		ctx,
 		pool,
-		out.TenantID,
-		out.MemberID,
-		"debugging",
-		permission.RoleAdmin,
-		24,
+		identity.NewSupportGrant{
+			TenantID:  out.TenantID,
+			GrantedBy: out.MemberID,
+			Reason:    "debugging",
+			Role:      permission.RoleAdmin,
+			Hours:     24,
+		},
 		time.Now(),
 	)
 	require.NoError(t, err)
