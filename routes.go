@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/auth/identity"
-	"github.com/metap-org/metap/pkg/crud"
 	"github.com/metap-org/metap/pkg/kit/errcode"
 	"github.com/metap-org/metap/pkg/web"
 
@@ -40,7 +40,7 @@ func Routes(signups *signup.Service, resolver *resolve.Resolver, lifecycleSvc *l
 				return
 			}
 			if err := signups.Request(req.Context(), body.Email, body.Password, body.TenantName, body.DisplayName); err != nil {
-				web.WriteCrudError(w, signupError(err))
+				web.Error(w, signupError(err))
 				return
 			}
 			web.WriteJSON(w, http.StatusAccepted, map[string]any{"data": map[string]bool{"accepted": true}})
@@ -54,7 +54,7 @@ func Routes(signups *signup.Service, resolver *resolve.Resolver, lifecycleSvc *l
 			}
 			out, err := signups.Verify(req.Context(), body.Token)
 			if err != nil {
-				web.WriteCrudError(w, signupError(err))
+				web.Error(w, signupError(err))
 				return
 			}
 			web.WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]string{
@@ -64,10 +64,10 @@ func Routes(signups *signup.Service, resolver *resolve.Resolver, lifecycleSvc *l
 			id, err := resolver.FromRequest(req)
 			if err != nil {
 				if errors.Is(err, resolve.ErrUnknown) {
-					web.WriteCrudError(w, crud.NewServiceErrorMsg(http.StatusNotFound, errcode.NotFound, "no such tenant"))
+					web.Error(w, action.NewError(http.StatusNotFound, errcode.NotFound, "no such tenant"))
 					return
 				}
-				web.WriteCrudError(w, err)
+				web.Error(w, err)
 				return
 			}
 			web.WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]string{"tenantId": id.String()}})
@@ -78,11 +78,11 @@ func Routes(signups *signup.Service, resolver *resolve.Resolver, lifecycleSvc *l
 func signupError(err error) error {
 	switch {
 	case errors.Is(err, signup.ErrNameTaken):
-		return crud.NewServiceErrorMsg(http.StatusConflict, errcode.ValidationFailed, err.Error())
+		return action.Conflict(errcode.ValidationFailed, err.Error())
 	case errors.Is(err, signup.ErrInvalidName), errors.Is(err, identity.ErrWeakPassword), errors.Is(err, identity.ErrInvalidEmail):
-		return crud.NewServiceErrorMsg(http.StatusBadRequest, errcode.ValidationFailed, err.Error())
+		return action.BadRequest(err.Error())
 	case errors.Is(err, signup.ErrLinkInvalid):
-		return crud.NewServiceErrorMsg(http.StatusBadRequest, errcode.ValidationFailed, err.Error())
+		return action.BadRequest(err.Error())
 	}
 	return err
 }

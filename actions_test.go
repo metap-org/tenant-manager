@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/action/actiontest"
-	"github.com/metap-org/metap/pkg/crud"
 	"github.com/metap-org/metap/pkg/permission"
 
 	"github.com/metap-org/tenant-manager/entities"
@@ -51,7 +51,7 @@ func TestOnlyAProvisioningTenantCanBeProvisioned(t *testing.T) {
 	for _, state := range []string{entities.StateActive, entities.StateSuspended, entities.StateDeleted} {
 		f := &fakeProvisioning{}
 		res, _ := run(f, state)
-		se, ok := crud.AsServiceError(res.Err)
+		se, ok := action.AsError(res.Err)
 		require.True(t, ok, state)
 		assert.EqualValues(t, http.StatusConflict, se.Status, state)
 		assert.Empty(t, f.calls, "no database is created for a %s tenant", state)

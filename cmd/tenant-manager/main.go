@@ -15,11 +15,12 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/metap-org/metap/pkg/kit/env"
 	"log/slog"
 	"os"
 	"sync"
 	"time"
+
+	"github.com/metap-org/metap/pkg/kit/env"
 
 	"github.com/google/uuid"
 
@@ -29,7 +30,6 @@ import (
 	"github.com/metap-org/metap/pkg/app"
 	"github.com/metap-org/metap/pkg/auth/identity"
 	"github.com/metap-org/metap/pkg/config"
-	"github.com/metap-org/metap/pkg/crud"
 	dbmigrate "github.com/metap-org/metap/pkg/db/migrate"
 	"github.com/metap-org/metap/pkg/kit/standard"
 	"github.com/metap-org/metap/pkg/tenancy"
@@ -71,7 +71,7 @@ func options() app.Options {
 		MigrationsDir: "migrations",
 		// tenant-manager's own data lives in one database; the tenants it manages do not.
 		SingleDatabase: true,
-		Actions: func(state *web.State, reg *crud.ActionRegistry) error {
+		Actions: func(state *web.State, reg *action.Registry) error {
 			w, err := get(state)
 			if err != nil {
 				return err
