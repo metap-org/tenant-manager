@@ -6,6 +6,29 @@ linters:
   default: none
   enable:
     - govet
+    - forbidigo
+    - depguard
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - forbidigo
+  settings:
+    # One router (metap roadmap 118, 129): pkg/kit/httpx/router over the standard ServeMux. depguard
+    # refuses chi; forbidigo refuses a bare ServeMux, which depguard cannot see.
+    forbidigo:
+      forbid:
+        - pattern: ^http\.NewServeMux$
+          msg: use pkg/kit/httpx/router, not a bare ServeMux
+      analyze-types: true
+    depguard:
+      rules:
+        one-router:
+          files:
+            - "$all"
+          deny:
+            - pkg: github.com/go-chi
+              desc: use pkg/kit/httpx/router (standard-library ServeMux), not chi
 formatters:
   enable:
     - gofmt
