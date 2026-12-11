@@ -9,6 +9,7 @@ import (
 
 	"github.com/metap-org/metap/pkg/kit/errcode"
 	"github.com/metap-org/metap/pkg/kit/httpx"
+	"github.com/metap-org/metap/pkg/kit/httpx/router"
 )
 
 // Paths, relative to where Handler is mounted (tenant-manager mounts it at /lifecycle).
@@ -31,7 +32,7 @@ const (
 // their backend services (the same services already hold access to every tenant's database); a tenant's
 // admin never sees it. An empty secret serves nothing: refusing is the safe default.
 func Handler(s *Service, secret string) http.Handler {
-	mux := http.NewServeMux()
+	mux := router.New()
 	mux.HandleFunc("GET "+PathTenant, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := tenantID(w, r)
 		if !ok {
