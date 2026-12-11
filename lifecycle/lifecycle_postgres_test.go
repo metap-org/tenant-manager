@@ -5,8 +5,10 @@ package lifecycle_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dbmigrate "github.com/metap-org/metap/pkg/db/migrate"
+	"github.com/metap-org/metap/pkg/tenancy"
 	"github.com/metap-org/metap/pkg/testkit"
 
 	"github.com/metap-org/tenant-manager/entities"
@@ -158,4 +161,62 @@ func TestWithoutASecretConfiguredNothingIsServed(t *testing.T) {
 	require.NoError(t, err)
 	res.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, res.StatusCode)
+}
+
+// The wire contract metap relies on: status codes and bodies of /lifecycle, and that a refusal for the
+// tenant's state reaches a product as the one shared sentinel (tenancy.ErrWrongState), never as text.
+func TestTheLifecycleWireContract(t *testing.T) {
+	pool, svc := setup(t)
+	id := addTenant(t, pool, "Acme", entities.StateActive, "acme.example.test")
+	srv := httptest.NewServer(http.StripPrefix("/lifecycle", lifecycle.Handler(svc, "s3cret")))
+	t.Cleanup(srv.Close)
+	call := func(method, path, body string) (int, string) {
+		req, err := http.NewRequest(method, srv.URL+"/lifecycle"+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer s3cret")
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+
+	status, body := call(http.MethodGet, "/tenants/"+id.String(), "")
+	assert.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, `{"data":{"name":"Acme"}}`, body)
+
+	status, body = call(http.MethodGet, "/hostnames/acme.example.test", "")
+	assert.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, `{"data":{"tenantId":"`+id.String()+`"}}`, body)
+	status, _ = call(http.MethodGet, "/hostnames/nobody.example.test", "")
+	assert.Equal(t, http.StatusNotFound, status)
+
+	status, _ = call(http.MethodGet, "/tenants/not-a-uuid", "")
+	assert.Equal(t, http.StatusBadRequest, status)
+	for _, bad := range []string{`{}`, `{"retentionSeconds":0}`, `{"retentionSeconds":99999999999}`} {
+		status, _ = call(http.MethodPost, "/tenants/"+id.String()+"/deletion", bad)
+		assert.Equal(t, http.StatusBadRequest, status, bad)
+	}
+	assert.Equal(t, entities.StateActive, stateOf(t, pool, id), "a refused request changes nothing")
+
+	status, _ = call(http.MethodPost, "/tenants/"+id.String()+"/deletion", `{"retentionSeconds":3600}`)
+	assert.Equal(t, http.StatusNoContent, status)
+	status, body = call(http.MethodPost, "/tenants/"+id.String()+"/deletion", `{"retentionSeconds":3600}`)
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Contains(t, body, `"code"`)
+
+	client := &lifecycle.Client{
+		BaseURL: srv.URL,
+		Secret:  "s3cret",
+	}
+	err := client.RequestDeletion(context.Background(), id, time.Now(), time.Hour)
+	assert.ErrorIs(t, err, tenancy.ErrWrongState, "a conflict reaches the product as the shared sentinel")
+	require.NoError(t, client.CancelDeletion(context.Background(), id, time.Now()))
+	err = client.CancelDeletion(context.Background(), id, time.Now())
+	assert.ErrorIs(t, err, tenancy.ErrWrongState)
+
+	srv.Close()
+	err = client.RequestDeletion(context.Background(), id, time.Now(), time.Hour)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, tenancy.ErrWrongState, "an unreachable service is not a state conflict")
 }

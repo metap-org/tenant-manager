@@ -24,7 +24,7 @@ import (
 
 // ErrState: the tenant is not in a state that allows this (a deletion already scheduled, none to cancel,
 // the retention already run out, no such tenant).
-var ErrState = errors.New("the tenant is not in a state that allows this")
+var ErrState = tenancy.ErrWrongState
 
 // Service works on tenant-manager's own database.
 type Service struct {
