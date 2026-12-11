@@ -7,6 +7,7 @@ import (
 	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/auth/identity"
 	"github.com/metap-org/metap/pkg/kit/errcode"
+	"github.com/metap-org/metap/pkg/kit/httpx"
 	"github.com/metap-org/metap/pkg/web"
 
 	"github.com/metap-org/tenant-manager/lifecycle"
@@ -55,7 +56,7 @@ func Routes(
 				web.Error(w, signupError(err))
 				return
 			}
-			web.WriteJSON(
+			httpx.WriteJSON(
 				w,
 				http.StatusAccepted,
 				map[string]any{"data": map[string]bool{"accepted": true}},
@@ -73,7 +74,7 @@ func Routes(
 				web.Error(w, signupError(err))
 				return
 			}
-			web.WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]string{
+			httpx.WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]string{
 				"tenantId": out.TenantID.String(),
 				"memberId": out.MemberID.String(),
 				"email":    out.Email,
@@ -92,7 +93,7 @@ func Routes(
 				web.Error(w, err)
 				return
 			}
-			web.WriteJSON(
+			httpx.WriteJSON(
 				w,
 				http.StatusOK,
 				map[string]any{"data": map[string]string{"tenantId": id.String()}},
