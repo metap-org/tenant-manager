@@ -51,7 +51,7 @@ go test ./...                      # unit
 go test -tags integration ./...    # cần Postgres, role được CREATE DATABASE (METAP_TEST_DATABASE_URL)
 ```
 
-metap phải được checkout cạnh repo này (`../metap`).
+metap được ghim bằng `require github.com/metap-org/metap` trong `go.mod` (hiện `v1.0.0`), không cần checkout cạnh repo. Để thử một thay đổi trải qua cả hai repo, dùng `go.work` cục bộ (không commit): `go work init . ../metap` — Go sẽ dùng mã ở `../metap` thay cho bản đã ghim. Nâng phiên bản: `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
 
 ## Signup, resolve tenant, platform admin (bước 4 của roadmap 128)
 
