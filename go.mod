@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.11.0
-	github.com/metap-org/metap v0.0.0
+	github.com/metap-org/metap v1.0.0
 	github.com/stretchr/testify v1.12.1
 )
 
@@ -97,4 +97,3 @@ require (
 )
 
 // Local development and CI check metap out next to this repository.
-replace github.com/metap-org/metap => ../metap

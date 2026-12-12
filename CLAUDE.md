@@ -9,8 +9,9 @@ tenant-manager owns tenants for products built on `../metap` (roadmap 128 in `..
 exist, their state, and the one database each has. metap itself has no tenancy of its own beyond a
 `tenancy.Router` that resolves a tenant id through a registry; this repository supplies that registry.
 
-It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`). Its Go module `replace`s
-`github.com/metap-org/metap => ../metap`, so metap must be checked out next to it.
+It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`). Its Go module requires a released
+`github.com/metap-org/metap` (pinned in `go.mod`, no `replace`); to try a change spanning both repos use a local, uncommitted
+`go work init . ../metap`. Upgrade with `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
 
 ## Layout
 
