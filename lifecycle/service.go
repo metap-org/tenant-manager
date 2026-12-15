@@ -26,9 +26,20 @@ import (
 // the retention already run out, no such tenant).
 var ErrState = tenancy.ErrWrongState
 
+// Databases is the part of provision.Provisioner the drop sweep uses.
+type Databases interface {
+	// Existing lists the tenants that have a database on the server.
+	Existing(ctx context.Context) ([]uuid.UUID, error)
+	Drop(ctx context.Context, id uuid.UUID) error
+}
+
 // Service works on tenant-manager's own database.
 type Service struct {
 	Pool *pgxpool.Pool
+	// Databases and DropAfter turn on dropping the database of a deleted tenant (RunPurge does it each
+	// sweep). Both must be set; the zero value drops nothing, which is the default.
+	Databases Databases
+	DropAfter time.Duration
 }
 
 var _ tenancy.WorkspaceLifecycle = (*Service)(nil)
@@ -107,7 +118,7 @@ func (s *Service) TenantForHostname(ctx context.Context, host string) (uuid.UUID
 
 // PurgeDue marks deleted every suspended tenant whose retention has run out and returns their ids. It
 // changes the registry state only (the router refuses a deleted tenant for good); dropping a tenant's
-// database is a separate, deliberate step (provision.Drop).
+// database is DropExpired, off unless Service.DropAfter is set.
 func (s *Service) PurgeDue(ctx context.Context, now time.Time) ([]uuid.UUID, error) {
 	rows, err := s.Pool.Query(ctx, fmt.Sprintf(
 		`UPDATE %s SET %q = $2, deleted = true, updated_at = now(), version = version + 1
@@ -125,6 +136,44 @@ func (s *Service) PurgeDue(ctx context.Context, now time.Time) ([]uuid.UUID, err
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
+// DropExpired drops the database of every tenant that is deleted and has been for at least grace: those
+// whose retention ran out (PurgeDue) and those a failed signup left behind. A database whose tenant has no
+// row, or whose row is in any other state, is never touched. It returns the tenants whose database it dropped.
+func (s *Service) DropExpired(
+	ctx context.Context,
+	dbs Databases,
+	now time.Time,
+	grace time.Duration,
+) ([]uuid.UUID, error) {
+	existing, err := dbs.Existing(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var dropped []uuid.UUID
+	for _, id := range existing {
+		var state string
+		var since time.Time
+		err := s.Pool.QueryRow(ctx, fmt.Sprintf(
+			`SELECT %q, updated_at FROM %s WHERE id = $1`, entities.FieldState, s.table()), id).
+			Scan(&state, &since)
+		if errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("tenant database has no tenant row; left alone", "tenant_id", id)
+			continue
+		}
+		if err != nil {
+			return dropped, err
+		}
+		if state != entities.StateDeleted || since.After(now.Add(-grace)) {
+			continue
+		}
+		if err := dbs.Drop(ctx, id); err != nil {
+			return dropped, err
+		}
+		dropped = append(dropped, id)
+	}
+	return dropped, nil
+}
+
 // RunPurge sweeps once at start and then every interval until ctx ends.
 func (s *Service) RunPurge(ctx context.Context, interval time.Duration) {
 	slog.Info("tenant deletion sweep running", "interval_secs", int(interval.Seconds()))
@@ -137,6 +186,15 @@ func (s *Service) RunPurge(ctx context.Context, interval time.Duration) {
 		}
 		for _, id := range ids {
 			slog.Info("tenant deleted: retention ran out", "tenant_id", id)
+		}
+		if s.Databases != nil && s.DropAfter > 0 {
+			dropped, err := s.DropExpired(ctx, s.Databases, time.Now(), s.DropAfter)
+			if err != nil && ctx.Err() == nil {
+				slog.Error("tenant database drop sweep failed", standard.LogError, err)
+			}
+			for _, id := range dropped {
+				slog.Info("tenant database dropped", "tenant_id", id)
+			}
 		}
 		select {
 		case <-ctx.Done():

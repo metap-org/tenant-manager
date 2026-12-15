@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/metap-org/tenant-manager/entities"
 	"github.com/metap-org/tenant-manager/lifecycle"
 	"github.com/metap-org/tenant-manager/migrations"
+	"github.com/metap-org/tenant-manager/provision"
 )
 
 func setup(t *testing.T) (*pgxpool.Pool, *lifecycle.Service) {
@@ -199,9 +201,17 @@ func TestTheLifecycleWireContract(t *testing.T) {
 	}
 	assert.Equal(t, entities.StateActive, stateOf(t, pool, id), "a refused request changes nothing")
 
-	status, _ = call(http.MethodPost, "/tenants/"+id.String()+"/deletion", `{"retentionSeconds":3600}`)
+	status, _ = call(
+		http.MethodPost,
+		"/tenants/"+id.String()+"/deletion",
+		`{"retentionSeconds":3600}`,
+	)
 	assert.Equal(t, http.StatusNoContent, status)
-	status, body = call(http.MethodPost, "/tenants/"+id.String()+"/deletion", `{"retentionSeconds":3600}`)
+	status, body = call(
+		http.MethodPost,
+		"/tenants/"+id.String()+"/deletion",
+		`{"retentionSeconds":3600}`,
+	)
 	assert.Equal(t, http.StatusConflict, status)
 	assert.Contains(t, body, `"code"`)
 
@@ -210,7 +220,12 @@ func TestTheLifecycleWireContract(t *testing.T) {
 		Secret:  "s3cret",
 	}
 	err := client.RequestDeletion(context.Background(), id, time.Now(), time.Hour)
-	assert.ErrorIs(t, err, tenancy.ErrWrongState, "a conflict reaches the product as the shared sentinel")
+	assert.ErrorIs(
+		t,
+		err,
+		tenancy.ErrWrongState,
+		"a conflict reaches the product as the shared sentinel",
+	)
 	require.NoError(t, client.CancelDeletion(context.Background(), id, time.Now()))
 	err = client.CancelDeletion(context.Background(), id, time.Now())
 	assert.ErrorIs(t, err, tenancy.ErrWrongState)
@@ -218,5 +233,66 @@ func TestTheLifecycleWireContract(t *testing.T) {
 	srv.Close()
 	err = client.RequestDeletion(context.Background(), id, time.Now(), time.Hour)
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, tenancy.ErrWrongState, "an unreachable service is not a state conflict")
+	assert.NotErrorIs(
+		t,
+		err,
+		tenancy.ErrWrongState,
+		"an unreachable service is not a state conflict",
+	)
+}
+
+func newProvisioner(t *testing.T) *provision.Provisioner {
+	t.Helper()
+	admin, err := pgxpool.New(context.Background(), testkit.NewDatabaseURL(t))
+	require.NoError(t, err)
+	t.Cleanup(admin.Close)
+	return &provision.Provisioner{
+		Admin:   admin,
+		DSN:     func(string) (string, error) { return "unused", nil },
+		Migrate: func(context.Context, string) error { return nil },
+	}
+}
+
+func hasDatabase(t *testing.T, p *provision.Provisioner, id uuid.UUID) bool {
+	t.Helper()
+	ids, err := p.Existing(context.Background())
+	require.NoError(t, err)
+	return slices.Contains(ids, id)
+}
+
+func TestDropExpiredDropsOnlyDeletedTenantsPastTheGrace(t *testing.T) {
+	pool, svc := setup(t)
+	ctx := context.Background()
+	p := newProvisioner(t)
+	now := time.Now()
+
+	deleted := addTenant(t, pool, "Gone", entities.StateDeleted, "")
+	fresh := addTenant(t, pool, "Fresh", entities.StateDeleted, "")
+	active := addTenant(t, pool, "Live", entities.StateActive, "")
+	suspended := addTenant(t, pool, "Pending deletion", entities.StateSuspended, "")
+	noRow := uuid.New()
+	for _, id := range []uuid.UUID{deleted, fresh, active, suspended, noRow} {
+		_, err := p.Provision(ctx, id)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = p.Drop(context.Background(), id) })
+	}
+	_, err := pool.Exec(ctx, fmt.Sprintf(
+		`UPDATE %s SET updated_at = $2 WHERE id = $1`,
+		entities.TableName,
+	), deleted, now.Add(-48*time.Hour))
+	require.NoError(t, err)
+
+	dropped, err := svc.DropExpired(ctx, p, now, 24*time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{deleted}, dropped)
+
+	assert.False(t, hasDatabase(t, p, deleted), "deleted past the grace: dropped")
+	assert.True(t, hasDatabase(t, p, fresh), "deleted inside the grace: kept")
+	assert.True(t, hasDatabase(t, p, active), "active: never touched")
+	assert.True(t, hasDatabase(t, p, suspended), "suspended (deletion pending): never touched")
+	assert.True(t, hasDatabase(t, p, noRow), "no tenant row: never touched")
+
+	dropped, err = svc.DropExpired(ctx, p, now, 24*time.Hour)
+	require.NoError(t, err)
+	assert.Empty(t, dropped, "a second sweep has nothing left to do")
 }

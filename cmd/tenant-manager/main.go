@@ -89,6 +89,11 @@ func options() app.Options {
 				os.Exit(1)
 			}
 			lc := &lifecycle.Service{Pool: state.Pool}
+			// Off unless TENANT_DROP_AFTER_SECONDS > 0: dropping a database cannot be undone.
+			if secs := env.Int("TENANT_DROP_AFTER_SECONDS", 0); secs > 0 {
+				lc.Databases = w.provisioner
+				lc.DropAfter = time.Duration(secs) * time.Second
+			}
 			if secs := env.Int("TENANT_PURGE_INTERVAL_SECONDS", 3600); secs > 0 {
 				go lc.RunPurge(context.Background(), time.Duration(secs)*time.Second)
 			}
