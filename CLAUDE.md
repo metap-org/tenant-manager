@@ -26,7 +26,9 @@ It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`).
 
 ## Rules
 
-- A database is dropped only by an explicit `Provisioner.Drop`, never as a side effect.
+- A database is dropped only by `Provisioner.Drop`: called explicitly, or by the deleted-tenant sweep
+  (`lifecycle.Service.DropExpired`), which is off unless `TENANT_DROP_AFTER_SECONDS` > 0 and touches only a tenant
+  row in state `deleted` for at least that long, never a database with no row.
 - Never store a tenant's DSN or credential per tenant; the template is the one operator secret.
 - Tests: unit by default; anything touching Postgres carries `//go:build integration` and uses metap's
   `pkg/testkit` (`METAP_TEST_DATABASE_URL`, a role that may CREATE DATABASE). `go test -tags integration ./...`.

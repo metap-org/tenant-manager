@@ -4,6 +4,7 @@ package provision
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -75,6 +76,31 @@ func (p *Provisioner) Drop(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("dropping database %s: %w", name, err)
 	}
 	return nil
+}
+
+// Existing lists the tenants that have a database on the server, read from the database names alone
+// (DatabaseName reversed). A name that does not parse as a tenant database is left out.
+func (p *Provisioner) Existing(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := p.Admin.Query(
+		ctx,
+		`SELECT datname FROM pg_database WHERE datname LIKE 'tenant\_%'`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing tenant databases: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("listing tenant databases: %w", err)
+	}
+	var ids []uuid.UUID
+	for _, n := range names {
+		id, err := uuid.Parse(strings.TrimPrefix(n, "tenant_"))
+		if err != nil || DatabaseName(id) != n {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // ProductMigrations is the Migrate of a product: metap's platform migrations, then the product's own

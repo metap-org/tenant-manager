@@ -98,7 +98,7 @@ type Registered struct {
 
 // Verify consumes the link and builds the workspace. When any step fails the tenant row is marked deleted
 // (its name is free again) and the link is put back, so the person can try again; a database created
-// meanwhile is left for an operator to drop (this code never drops one).
+// meanwhile is not dropped here; the deleted-tenant sweep (lifecycle.Service.DropExpired, opt-in) does it.
 func (s *Service) Verify(ctx context.Context, token string) (*Registered, error) {
 	su, err := consume(ctx, s.Pool, token, s.now())
 	if err != nil {

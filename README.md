@@ -37,7 +37,7 @@ Biến môi trường, ngoài các biến của metap (`DATABASE_URL`, `JWKS_KEY
 
 - `TENANT_ADMIN_DATABASE_URL`: role được `CREATE`/`DROP DATABASE` trên server chứa DB tenant.
 - `TENANT_DSN_TEMPLATE`: chuỗi kết nối có `{database}`, ví dụ `postgres://app:pw@db/{database}`.
-- `LIFECYCLE_SECRET`: bí mật dùng chung cho `/lifecycle/*` (để trống thì không phục vụ). `TENANT_PURGE_INTERVAL_SECONDS`: chu kỳ đánh dấu `deleted` cho tenant quá hạn xoá (mặc định 3600, 0 = tắt).
+- `LIFECYCLE_SECRET`: bí mật dùng chung cho `/lifecycle/*` (để trống thì không phục vụ). `TENANT_PURGE_INTERVAL_SECONDS`: chu kỳ đánh dấu `deleted` cho tenant quá hạn xoá (mặc định 3600, 0 = tắt). `TENANT_DROP_AFTER_SECONDS`: bật xoá DB của tenant đã `deleted` được ít nhất chừng này giây (mặc định 0 = **tắt**).
 - `PRODUCT_NAME`, `PRODUCT_MIGRATIONS_DIR`: migration của sản phẩm mà DB mới của tenant nhận (không bắt buộc).
 
 Tạo tenant bằng `POST /api/tm.tenants` (trạng thái `provisioning`), rồi `POST /api/tm.tenants/{id}/actions/provision`.
@@ -74,7 +74,7 @@ ngay trong tenant của mình (đã có sẵn ở metap), nên không lặp lạ
 
 - Đăng nhập thật dùng `tenant/resolve`: sản phẩm tự gọi nó rồi gửi `tenantId` lên `/auth/login` của mình; chưa có
   middleware dựng sẵn.
-- Dọn DB mồ côi sau một signup lỗi giữa chừng; hết hạn tự động của phiên support khi grant bị thu hồi.
+- Hết hạn tự động của phiên support khi grant bị thu hồi.
 - Xem `docs/NEEDS-FROM-METAP.md` cho những gì cần metap thay đổi.
 
 ## Xoá workspace từ dịch vụ của tenant
@@ -88,4 +88,4 @@ app.Options{
 }
 ```
 
-tenant-manager chuyển tenant sang `suspended` và hẹn `deletionEffectiveAt`; link huỷ trong email dùng được đến lúc đó, sau đó vòng quét đánh dấu `deleted` (không xoá DB: `provision.Drop` là bước riêng, có chủ ý). Bí mật dùng chung là niềm tin giữa các backend của người vận hành (chúng đã truy cập được DB của mọi tenant); admin của tenant không bao giờ thấy nó.
+tenant-manager chuyển tenant sang `suspended` và hẹn `deletionEffectiveAt`; link huỷ trong email dùng được đến lúc đó, sau đó vòng quét đánh dấu `deleted`. DB chỉ bị xoá khi người vận hành bật `TENANT_DROP_AFTER_SECONDS`: cùng vòng quét gọi `provision.Drop` cho tenant `deleted` quá thời gian đó, gồm cả DB một signup lỗi để lại; DB không có dòng tenant, hoặc tenant ở trạng thái khác, không bao giờ bị đụng tới. Không bật thì DB ở nguyên và `provision.Drop` là việc của người vận hành. Bí mật dùng chung là niềm tin giữa các backend của người vận hành (chúng đã truy cập được DB của mọi tenant); admin của tenant không bao giờ thấy nó.
