@@ -70,10 +70,14 @@ Platform admin là **tài khoản trong DB của chính tenant-manager** (tenant
 khoản đầu tiên bằng `BOOTSTRAP_FILE` như mọi service metap. Tenant admin cấp/thu hồi support grant và huỷ owner recovery
 ngay trong tenant của mình (đã có sẵn ở metap), nên không lặp lại ở đây.
 
+## Đăng nhập theo Host
+
+`resolve.Middleware(resolve.New(pool))` bọc handler của sản phẩm: yêu cầu dưới `/auth/login` không có `X-Tenant-ID` được gắn
+id tenant mà Host trỏ tới, nên `/auth/login` của sản phẩm tìm đúng tenant mà client không phải gọi `/tenant/resolve` trước.
+Header client đã gửi được giữ nguyên; Host lạ đi qua không đổi (sản phẩm từ chối vì không có tenant, không bao giờ rơi về mặc định).
+
 ## Chưa làm
 
-- Đăng nhập thật dùng `tenant/resolve`: sản phẩm tự gọi nó rồi gửi `tenantId` lên `/auth/login` của mình; chưa có
-  middleware dựng sẵn.
 - Hết hạn tự động của phiên support khi grant bị thu hồi.
 - Xem `docs/NEEDS-FROM-METAP.md` cho những gì cần metap thay đổi.
 

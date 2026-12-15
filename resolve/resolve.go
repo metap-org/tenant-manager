@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -76,4 +77,35 @@ func (r *Resolver) byQuery(ctx context.Context, sql string, args ...any) (uuid.U
 // FromRequest resolves the tenant of an HTTP request.
 func (r *Resolver) FromRequest(req *http.Request) (uuid.UUID, error) {
 	return r.Resolve(req.Context(), req.Host, req.Header.Get(HeaderTenantID))
+}
+
+// Middleware names the tenant of a sign-in for the service behind it: a request under one of prefixes
+// (default "/auth/login") that carries no X-Tenant-ID gets the one the Host resolves to, so the product's
+// own /auth/login finds the right tenant without a client having to call /tenant/resolve first. A request
+// that already names a tenant is left alone, and one whose host is no tenant's passes through unchanged
+// (the service then refuses it as having no tenant, it is never defaulted here).
+func Middleware(r *Resolver, prefixes ...string) func(http.Handler) http.Handler {
+	if len(prefixes) == 0 {
+		prefixes = []string{"/auth/login"}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Header.Get(HeaderTenantID) == "" && underAny(req.URL.Path, prefixes) {
+				if id, err := r.Resolve(req.Context(), req.Host, ""); err == nil {
+					req = req.Clone(req.Context())
+					req.Header.Set(HeaderTenantID, id.String())
+				}
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
+}
+
+func underAny(path string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(path, p) {
+			return true
+		}
+	}
+	return false
 }
