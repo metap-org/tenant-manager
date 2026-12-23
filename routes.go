@@ -18,8 +18,8 @@ import (
 // Routes are the HTTP routes tenant-manager adds to metap's generic ones. All are public: nobody has a token
 // before they have a workspace, or before the sign-in screen knows which tenant it is for.
 //
-//	POST /signup/request  {email, password, tenantName, displayName}   always 202 (never says if the address is known)
-//	POST /signup/verify   {token}                                      201 {tenantId, memberId, email}
+//	POST /signup/request  {email, password, tenantName, displayName, address}  202 (never says if the email is known)
+//	POST /signup/verify   {token}                                      201 {tenantId, memberId, email, hostname}
 //	GET  /tenant/resolve  Host or X-Tenant-ID                          200 {tenantId}, 404 for an unknown or inactive tenant
 //
 // With a non-empty lifecycleSecret, /lifecycle/* (package lifecycle) is also served, each request authenticated
@@ -42,17 +42,12 @@ func Routes(
 				Password    string `json:"password"`
 				TenantName  string `json:"tenantName"`
 				DisplayName string `json:"displayName"`
+				Address     string `json:"address"`
 			}
 			if !web.DecodeJSONBody(w, req, &body) {
 				return
 			}
-			if err := signups.Request(
-				req.Context(),
-				body.Email,
-				body.Password,
-				body.TenantName,
-				body.DisplayName,
-			); err != nil {
+			if err := signups.Request(req.Context(), signup.Registration(body)); err != nil {
 				web.Error(w, signupError(err))
 				return
 			}
@@ -78,6 +73,7 @@ func Routes(
 				"tenantId": out.TenantID.String(),
 				"memberId": out.MemberID.String(),
 				"email":    out.Email,
+				"hostname": out.Hostname,
 			}})
 		})
 		pub.Get("/tenant/resolve", func(w http.ResponseWriter, req *http.Request) {
@@ -104,9 +100,11 @@ func Routes(
 
 func signupError(err error) error {
 	switch {
-	case errors.Is(err, signup.ErrNameTaken):
+	case errors.Is(err, signup.ErrNameTaken), errors.Is(err, signup.ErrAddressTaken):
 		return action.Conflict(errcode.ValidationFailed, err.Error())
 	case errors.Is(err, signup.ErrInvalidName),
+		errors.Is(err, signup.ErrInvalidAddress),
+		errors.Is(err, signup.ErrNoAddresses),
 		errors.Is(err, identity.ErrWeakPassword),
 		errors.Is(err, identity.ErrInvalidEmail):
 		return action.BadRequest(err.Error())

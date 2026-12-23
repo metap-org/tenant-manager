@@ -11,6 +11,7 @@ vào `tenancy.NewRouter`; sản phẩm không cần tenant (như waap) không d�
 | Gói | Việc |
 |---|---|
 | `entities` | entity `tm.tenants` (tên, trạng thái `provisioning`/`active`/`suspended`/`deleted`) và action `provision` |
+| `entities/submit` | import gói này thì entity mới được đăng ký; chỉ binary `tenant-manager` import. Sản phẩm import `registry`, `resolve`, `lifecycle` mà không bị thêm bảng hay API `tm.*` |
 | `registry` | `tenancy.TenantRegistry` đọc bảng trên. Tenant lạ bị từ chối, không rơi về DB dùng chung. Có thêm `List` (`tenancy.TenantLister`: tenant `active` và `suspended`, bỏ `provisioning`/`deleted` vì chưa có hoặc không còn DB), nên `BOOTSTRAP_TENANT_IDS=all` và audit drain của sản phẩm tự duyệt hết tenant |
 | `dsn` | `secrets.Store` trả DSN của DB tenant từ một template của người vận hành. Tên DB suy ra từ id tenant, không lưu |
 | `lifecycle` | phần workspace mà dịch vụ của tenant hỏi tenant-manager: lên lịch/huỷ xoá, tên, hostname (`tenancy.WorkspaceLifecycle`); `Handler` phục vụ qua `/lifecycle/*`, `Client` để sản phẩm cắm vào `app.Options.Lifecycle`; quét tenant quá hạn xoá |
@@ -37,6 +38,7 @@ Biến môi trường, ngoài các biến của metap (`DATABASE_URL`, `JWKS_KEY
 
 - `TENANT_ADMIN_DATABASE_URL`: role được `CREATE`/`DROP DATABASE` trên server chứa DB tenant.
 - `TENANT_DSN_TEMPLATE`: chuỗi kết nối có `{database}`, ví dụ `postgres://app:pw@db/{database}`.
+- `TENANT_BASE_DOMAIN`: domain chứa địa chỉ workspace, ví dụ `app.example.com`. Có nó thì signup bắt buộc `address` (3-40 ký tự `a-z0-9-`, không phải từ dành riêng như `www`, `admin`) và workspace `acme` trả lời ở `acme.app.example.com`. Để trống thì signup không đặt hostname.
 - `LIFECYCLE_SECRET`: bí mật dùng chung cho `/lifecycle/*` (để trống thì không phục vụ). `TENANT_PURGE_INTERVAL_SECONDS`: chu kỳ đánh dấu `deleted` cho tenant quá hạn xoá (mặc định 3600, 0 = tắt). `TENANT_DROP_AFTER_SECONDS`: bật xoá DB của tenant đã `deleted` được ít nhất chừng này giây (mặc định 0 = **tắt**).
 - `PRODUCT_NAME`, `PRODUCT_MIGRATIONS_DIR`: migration của sản phẩm mà DB mới của tenant nhận (không bắt buộc).
 
@@ -60,7 +62,7 @@ tenant, qua pool `tenancy.Router.PoolFor` của chính tenant đó; không bao g
 
 | Gói / file | Việc |
 |---|---|
-| `signup` | `POST /signup/request` (luôn 202, không lộ địa chỉ đã có hay chưa) và `POST /signup/verify`. Xác nhận link: tạo dòng `tm.tenants`, tạo DB `tenant_<id>`, kích hoạt, rồi tạo tài khoản admin đầu tiên **trong DB của tenant** (role `admin`, là owner). Lỗi giữa chừng: tenant bị đánh dấu `deleted` (tên được trả lại), link được đặt lại để thử lại; DB đã tạo dở không bị tự xoá |
+| `signup` | `POST /signup/request` (202, không lộ email đã có hay chưa; địa chỉ workspace đã có người dùng thì 409, vì ai mở địa chỉ đó cũng thấy) và `POST /signup/verify`. Xác nhận link: tạo dòng `tm.tenants`, tạo DB `tenant_<id>`, kích hoạt, rồi tạo tài khoản admin đầu tiên **trong DB của tenant** (role `admin`, là owner). Lỗi giữa chừng: tenant bị đánh dấu `deleted` (tên được trả lại), link được đặt lại để thử lại; DB đã tạo dở không bị tự xoá |
 | `resolve` | `GET /tenant/resolve`: tìm tenant từ header `X-Tenant-ID` (ưu tiên) hoặc `Host` (cột `hostname` của tenant). Chỉ tenant `active` resolve được; lạ hoặc không hoạt động thì 404, không bao giờ rơi về mặc định. Đây là gợi ý định tuyến, không phải quyền: đăng nhập vẫn cần mật khẩu của tài khoản trong DB tenant đó |
 | `platform` + `platformactions.go` | action trên `tm.tenants` dành cho `platform_admin`: `startSupportSession` (service account `Support: <email>` + API key, theo grant tenant admin đã cấp, tối đa 8 giờ), `requestOwnerRecovery`, `completeOwnerRecovery` (sau 72 giờ), `cancelOwnerRecovery`. Tenant không `active` bị từ chối (409) |
 | `entities/ledger.go` | `tm.support_sessions`, `tm.owner_recoveries`: sổ của nền tảng về những gì platform admin đã làm trong tenant, chỉ do action ghi |

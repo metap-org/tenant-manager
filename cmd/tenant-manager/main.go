@@ -8,6 +8,7 @@
 //	TENANT_DSN_TEMPLATE        connection string with {database}, e.g. postgres://app:pw@db/{database}
 //	PRODUCT_NAME               the product whose migrations a new tenant database gets (optional)
 //	PRODUCT_MIGRATIONS_DIR     that product's migration directory (optional)
+//	TENANT_BASE_DOMAIN         domain the workspaces' addresses are under, e.g. app.example.com; signup then asks for an address (optional)
 //	LIFECYCLE_SECRET           shared secret of /lifecycle/* (a product service's lifecycle.Client); unset serves none
 //	TENANT_PURGE_INTERVAL_SECONDS  how often tenants past their deletion retention are marked deleted (default 3600, 0 = off)
 package main
@@ -46,7 +47,7 @@ import (
 	"github.com/metap-org/tenant-manager/signup"
 
 	_ "github.com/metap-org/tenant-manager/bootstrap"
-	_ "github.com/metap-org/tenant-manager/entities"
+	_ "github.com/metap-org/tenant-manager/entities/submit"
 )
 
 func main() {
@@ -88,6 +89,11 @@ func options() app.Options {
 				slog.Error("tenant-manager: wiring the routes", standard.LogError, err)
 				os.Exit(1)
 			}
+			baseDomain := os.Getenv("TENANT_BASE_DOMAIN")
+			if err := signup.CheckBaseDomain(baseDomain); err != nil {
+				slog.Error("tenant-manager: TENANT_BASE_DOMAIN", standard.LogError, err)
+				os.Exit(1)
+			}
 			lc := &lifecycle.Service{Pool: state.Pool}
 			// Off unless TENANT_DROP_AFTER_SECONDS > 0: dropping a database cannot be undone.
 			if secs := env.Int("TENANT_DROP_AFTER_SECONDS", 0); secs > 0 {
@@ -102,6 +108,7 @@ func options() app.Options {
 				Provisioner: w.provisioner,
 				TenantPool:  w.router.PoolFor,
 				Mailer:      state.Mailer,
+				BaseDomain:  baseDomain,
 			},
 				resolve.New(state.Pool), lc, os.Getenv("LIFECYCLE_SECRET"))(r, state)
 		},

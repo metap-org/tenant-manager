@@ -1,5 +1,7 @@
 // Package entities declares what tenant-manager stores: one record per tenant. metap reads the
-// definition to build the table, the REST routes and the permission checks.
+// definition to build the table, the REST routes and the permission checks. Importing this package registers
+// nothing, so a product can use registry, resolve or lifecycle without getting these tables and routes of its
+// own; package entities/submit registers them for tenant-manager itself.
 package entities
 
 import (
@@ -123,8 +125,6 @@ func TenantEntity() metadata.EntityDefinition {
 		},
 	}
 }
-
-func init() { metadata.SubmitEntity(TenantEntity) }
 
 func platformAction(name, label, description string) metadata.EntityAction {
 	return metadata.EntityAction{

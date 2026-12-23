@@ -31,6 +31,8 @@ type Pending struct {
 	TenantName   string
 	DisplayName  string
 	PasswordHash string
+	// Hostname is the host the workspace will answer on, "" when the deployment gives none.
+	Hostname string
 
 	// What restore needs to put the row back.
 	tokenHash []byte
@@ -52,20 +54,31 @@ func hashToken(token string) []byte {
 	return h[:]
 }
 
+// Registration is what a person asks for.
+type Registration struct {
+	Email       string
+	Password    string
+	TenantName  string
+	DisplayName string
+	// Address is the short name of the workspace, the first part of its hostname (Service.BaseDomain).
+	Address string
+}
+
 // Create records a pending signup and returns the link token. token is "" (no error) when the address
 // already asked MaxPerEmailHr times in the last hour: the caller says nothing either way. The password
-// is hashed here and never stored in the clear.
+// is hashed here and never stored in the clear. hostname is the workspace's, "" for none.
 func Create(
 	ctx context.Context,
 	db identity.DBTX,
-	email, tenantName, displayName, password string,
+	reg Registration,
+	hostname string,
 	now time.Time,
 ) (string, error) {
-	email, err := identity.NormalizeEmail(email)
+	email, err := identity.NormalizeEmail(reg.Email)
 	if err != nil {
 		return "", err
 	}
-	hash, err := identity.HashPassword(password)
+	hash, err := identity.HashPassword(reg.Password)
 	if err != nil {
 		return "", err
 	}
@@ -84,21 +97,18 @@ func Create(
 	if err != nil {
 		return "", err
 	}
-	var display *string
-	if d := strings.TrimSpace(displayName); d != "" {
-		display = &d
-	}
 	if _, err := db.Exec(
 		ctx,
-		`INSERT INTO `+pendingTable+` (token_hash, email, tenant_name, display_name, password_hash, expires_at, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		`INSERT INTO `+pendingTable+` (token_hash, email, tenant_name, display_name, password_hash, expires_at, created_at, hostname)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 		tokenHash,
 		email,
-		strings.TrimSpace(tenantName),
-		display,
+		strings.TrimSpace(reg.TenantName),
+		orNull(strings.TrimSpace(reg.DisplayName)),
 		hash,
 		now.Add(TTL),
 		now,
+		orNull(hostname),
 	); err != nil {
 		return "", err
 	}
@@ -110,11 +120,11 @@ func Create(
 // creates the tenant, and puts the row back with restore when that fails so the link stays usable.
 func consume(ctx context.Context, db identity.DBTX, token string, now time.Time) (*Pending, error) {
 	var p Pending
-	var display *string
+	var display, host *string
 	p.tokenHash = hashToken(token)
 	err := db.QueryRow(ctx, `DELETE FROM `+pendingTable+` WHERE token_hash = $1 AND expires_at > $2
-		RETURNING email, tenant_name, display_name, password_hash, expires_at, created_at`, p.tokenHash, now).
-		Scan(&p.Email, &p.TenantName, &display, &p.PasswordHash, &p.expiresAt, &p.createdAt)
+		RETURNING email, tenant_name, display_name, password_hash, expires_at, created_at, hostname`, p.tokenHash, now).
+		Scan(&p.Email, &p.TenantName, &display, &p.PasswordHash, &p.expiresAt, &p.createdAt, &host)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrLinkInvalid
 	}
@@ -124,29 +134,36 @@ func consume(ctx context.Context, db identity.DBTX, token string, now time.Time)
 	if display != nil {
 		p.DisplayName = *display
 	}
+	if host != nil {
+		p.Hostname = *host
+	}
 	return &p, nil
 }
 
 // restore puts a consumed signup back after the registration it was consumed for failed. One that was
 // already put back is left as it is.
 func restore(ctx context.Context, db identity.DBTX, p *Pending) error {
-	var display *string
-	if p.DisplayName != "" {
-		display = &p.DisplayName
-	}
 	_, err := db.Exec(
 		ctx,
-		`INSERT INTO `+pendingTable+` (token_hash, email, tenant_name, display_name, password_hash, expires_at, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (token_hash) DO NOTHING`,
+		`INSERT INTO `+pendingTable+` (token_hash, email, tenant_name, display_name, password_hash, expires_at, created_at, hostname)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (token_hash) DO NOTHING`,
 		p.tokenHash,
 		p.Email,
 		p.TenantName,
-		display,
+		orNull(p.DisplayName),
 		p.PasswordHash,
 		p.expiresAt,
 		p.createdAt,
+		orNull(p.Hostname),
 	)
 	return err
+}
+
+func orNull(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // Purge drops expired pending signups.

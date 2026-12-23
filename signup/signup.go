@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/metap-org/metap/pkg/auth/identity"
@@ -44,7 +45,10 @@ type Service struct {
 	TenantPool func(ctx context.Context, tenant uuid.UUID) (*pgxpool.Pool, error)
 	// Mailer sends the confirmation; nil sends nothing (the link is only logged at debug level).
 	Mailer *mail.Mailer
-	Now    func() time.Time
+	// BaseDomain is the domain the workspaces' addresses are under ("app.example.com": the workspace acme
+	// answers on acme.app.example.com). Empty gives a workspace no hostname at signup.
+	BaseDomain string
+	Now        func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -54,21 +58,38 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// Request records a pending signup and mails the link. It never says whether the address is known: an
-// address that asked too often gets no mail and the same answer.
-func (s *Service) Request(
-	ctx context.Context,
-	email, password, tenantName, displayName string,
-) error {
-	tenantName = strings.TrimSpace(tenantName)
+// Request records a pending signup and mails the link. It never says whether the email is known: one that
+// asked too often gets no mail and the same answer. A workspace address already in use is refused here, as
+// anyone can see that by opening it.
+func (s *Service) Request(ctx context.Context, reg Registration) error {
+	tenantName := strings.TrimSpace(reg.TenantName)
 	if tenantName == "" || len(tenantName) > 200 {
 		return ErrInvalidName
 	}
-	if err := identity.ValidatePasswordLength(password, identity.MinPasswordLength); err != nil {
+	host, err := hostname(reg.Address, s.BaseDomain)
+	if err != nil {
 		return err
 	}
+	if err := identity.ValidatePasswordLength(
+		reg.Password,
+		identity.MinPasswordLength,
+	); err != nil {
+		return err
+	}
+	if host != "" {
+		var taken bool
+		if err := s.Pool.QueryRow(ctx, fmt.Sprintf(
+			`SELECT EXISTS (SELECT 1 FROM %s WHERE %q = $1 AND deleted = false)`,
+			entities.TableName, entities.FieldHostname,
+		), host).Scan(&taken); err != nil {
+			return err
+		}
+		if taken {
+			return ErrAddressTaken
+		}
+	}
 	now := s.now()
-	token, err := Create(ctx, s.Pool, email, tenantName, displayName, password, now)
+	token, err := Create(ctx, s.Pool, reg, host, now)
 	if err != nil || token == "" {
 		return err
 	}
@@ -76,7 +97,7 @@ func (s *Service) Request(
 	if s.Mailer == nil || !s.Mailer.Configured() {
 		return nil
 	}
-	to, _ := identity.NormalizeEmail(email)
+	to, _ := identity.NormalizeEmail(reg.Email)
 	if err := s.Mailer.SendSignupVerification(ctx, mail.SignupVerification{
 		To:         to,
 		TenantName: tenantName,
@@ -94,6 +115,8 @@ type Registered struct {
 	Database string
 	MemberID uuid.UUID
 	Email    string
+	// Hostname is where the workspace answers, "" for none.
+	Hostname string
 }
 
 // Verify consumes the link and builds the workspace. When any step fails the tenant row is marked deleted
@@ -116,7 +139,7 @@ func (s *Service) Verify(ctx context.Context, token string) (*Registered, error)
 
 func (s *Service) build(ctx context.Context, su *Pending) (*Registered, error) {
 	id := uuid.New()
-	if err := s.insertTenant(ctx, id, su.TenantName); err != nil {
+	if err := s.insertTenant(ctx, id, su.TenantName, su.Hostname); err != nil {
 		return nil, err
 	}
 	fail := func(cause error) (*Registered, error) {
@@ -160,6 +183,7 @@ func (s *Service) build(ctx context.Context, su *Pending) (*Registered, error) {
 		Database: database,
 		MemberID: m.ID,
 		Email:    m.Email,
+		Hostname: su.Hostname,
 	}, nil
 }
 
@@ -187,16 +211,23 @@ func (s *Service) firstAdmin(
 	return m, tx.Commit(ctx)
 }
 
-func (s *Service) insertTenant(ctx context.Context, id uuid.UUID, name string) error {
+func (s *Service) insertTenant(ctx context.Context, id uuid.UUID, name, hostname string) error {
 	_, err := s.Pool.Exec(
 		ctx,
-		fmt.Sprintf(`INSERT INTO %s (id, name, state) VALUES ($1, $2, $3)`, entities.TableName),
+		fmt.Sprintf(
+			`INSERT INTO %s (id, name, state, %q) VALUES ($1, $2, $3, $4)`,
+			entities.TableName, entities.FieldHostname,
+		),
 		id,
 		name,
 		entities.StateProvisioning,
+		orNull(hostname),
 	)
-	var pe interface{ SQLState() string }
-	if errors.As(err, &pe) && pe.SQLState() == "23505" {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		if pe.ConstraintName == "uniq_tm_tenants_hostname" {
+			return ErrAddressTaken
+		}
 		return ErrNameTaken
 	}
 	return err

@@ -15,7 +15,8 @@ It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`).
 
 ## Layout
 
-- `entities/` the `tm.tenants` entity (name, state) and its `provision` action.
+- `entities/` the `tm.tenants` entity (name, state) and its `provision` action. Importing it registers nothing;
+  `entities/submit` does, for the binary only, so a product can import `registry`, `resolve` and `lifecycle`.
 - `registry/` `tenancy.TenantRegistry` over the tenants table: an unknown tenant is refused (deleted), never
   served from the shared database.
 - `dsn/` a `secrets.Store` resolving a tenant database's DSN from one operator template; the database name is
