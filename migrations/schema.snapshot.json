@@ -317,6 +317,14 @@
       "HasLegacyData": false,
       "LegacySyncTriggers": null,
       "Columns": {
+        "cell": {
+          "SQLType": "text",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
+          }
+        },
         "code": {
           "SQLType": "varchar(120)",
           "Nullable": true,
@@ -381,6 +389,14 @@
             "Backfilled": false
           }
         },
+        "movingTo": {
+          "SQLType": "text",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
+          }
+        },
         "name": {
           "SQLType": "text",
           "Nullable": true,
@@ -431,6 +447,13 @@
         }
       },
       "Indexes": {
+        "idx_tm_tenants_cell": {
+          "Expression": "\"cell\"",
+          "Unique": false,
+          "Using": "",
+          "Valid": true,
+          "WhereClause": ""
+        },
         "idx_tm_tenants_state": {
           "Expression": "\"state\"",
           "Unique": false,

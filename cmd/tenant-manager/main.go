@@ -5,10 +5,15 @@
 // `tenant-manager migrate-tenants` migrates the databases of all tenants and ends. Run it with each
 // release that has new migrations, before the product's new version starts.
 //
+// `tenant-manager move-tenant <id> <cell>` takes a tenant to another server, see package cells.
+//
 // Environment (besides metap's own: DATABASE_URL, JWKS_KEYS_DIR, ...):
 //
 //	TENANT_ADMIN_DATABASE_URL  a role that may CREATE and DROP DATABASE on the tenant server
 //	TENANT_DSN_TEMPLATE        connection string with {database}, e.g. postgres://app:pw@db/{database}
+//	TENANT_CELLS               more servers, such as "canary,b" (optional). Each has the two settings above with its
+//	                           name at the end: TENANT_DSN_TEMPLATE_B. Those without a name are the cell "default"
+//	TENANT_NEW_CELLS           the cells for new tenants; the one with the fewest gets it (default: default)
 //	PRODUCT_NAME               the product whose migrations a new tenant database gets (optional)
 //	PRODUCT_MIGRATIONS_DIR     that product's migration directory (optional)
 //	TENANT_BASE_DOMAIN         domain the workspaces' addresses are under, e.g. app.example.com; signup then asks for an address (optional)
@@ -18,11 +23,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/metap-org/metap/pkg/kit/env"
@@ -41,6 +49,7 @@ import (
 	"github.com/metap-org/metap/pkg/web"
 
 	tenantmanager "github.com/metap-org/tenant-manager"
+	"github.com/metap-org/tenant-manager/cells"
 	"github.com/metap-org/tenant-manager/dsn"
 	"github.com/metap-org/tenant-manager/lifecycle"
 	"github.com/metap-org/tenant-manager/migrations"
@@ -56,9 +65,9 @@ import (
 
 func main() {
 	config.MustLoadFileFromEnv()
-	if len(os.Args) > 1 && os.Args[1] == "migrate-tenants" {
-		if err := migrateTenants(context.Background(), os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "migrate-tenants:", err)
+	if len(os.Args) > 1 && (os.Args[1] == "migrate-tenants" || os.Args[1] == "move-tenant") {
+		if err := command(os.Args[1], os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", os.Args[1], err)
 			os.Exit(1)
 		}
 		return
@@ -69,41 +78,59 @@ func main() {
 // migrateTenants brings the database of every active and suspended tenant to the migrations of this
 // release: those of metap, then the product's. A new tenant gets them when it is provisioned. It can
 // run again, also after a failure, and next to a running service.
-func migrateTenants(ctx context.Context, out io.Writer) error {
+func migrateTenants(ctx context.Context, all *cells.Cells, out io.Writer) error {
+	ok, failed := 0, 0
+	err := all.UpgradeAll(
+		ctx,
+		env.Int("MIGRATE_TENANTS_PARALLEL", 4),
+		func(cell string, id uuid.UUID, err error) {
+			if err != nil {
+				failed++
+				fmt.Fprintf(out, "%s %s failed\n", cell, id)
+				return
+			}
+			ok++
+			fmt.Fprintf(out, "%s %s ok\n", cell, id)
+		},
+	)
+	fmt.Fprintf(out, "%d migrated, %d failed\n", ok, failed)
+	return err
+}
+
+// moveTenant is `move-tenant <id> <cell>` and `move-tenant <id> --cancel`.
+func moveTenant(ctx context.Context, all *cells.Cells, args []string, out io.Writer) error {
+	if len(args) != 2 {
+		return errors.New("use move-tenant <tenant id> <cell>, or move-tenant <tenant id> --cancel")
+	}
+	id, err := uuid.Parse(args[0])
+	if err != nil {
+		return err
+	}
+	if args[1] == "--cancel" {
+		return all.Cancel(ctx, id)
+	}
+	return all.Move(ctx, id, args[1], func(line string) { fmt.Fprintln(out, line) })
+}
+
+// command runs what is no service: it works on the tenants and ends.
+func command(name string, args []string) error {
+	// A move that is told to stop opens the tenant again.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return fmt.Errorf("connecting with DATABASE_URL: %w", err)
 	}
 	defer pool.Close()
-	p, _, err := provisioner(ctx)
+	all, _, err := openCells(ctx, pool)
 	if err != nil {
 		return err
 	}
-	defer p.Admin.Close()
-	tenants, err := registry.New(pool).List(ctx)
-	if err != nil {
-		return fmt.Errorf("listing the tenants: %w", err)
+	defer all.Close()
+	if name == "move-tenant" {
+		return moveTenant(ctx, all, args, os.Stdout)
 	}
-	ids := make([]uuid.UUID, 0, len(tenants))
-	for _, tenant := range tenants {
-		ids = append(ids, tenant.ID)
-	}
-	failed := 0
-	err = p.UpgradeAll(
-		ctx,
-		ids,
-		env.Int("MIGRATE_TENANTS_PARALLEL", 4),
-		func(id uuid.UUID, err error) {
-			if err != nil {
-				failed++
-				fmt.Fprintf(out, "%s failed\n", id)
-				return
-			}
-			fmt.Fprintf(out, "%s ok\n", id)
-		},
-	)
-	fmt.Fprintf(out, "%d migrated, %d failed\n", len(ids)-failed, failed)
-	return err
+	return migrateTenants(ctx, all, os.Stdout)
 }
 
 func options() app.Options {
@@ -128,7 +155,7 @@ func options() app.Options {
 			if err != nil {
 				return err
 			}
-			return tenantmanager.RegisterActions(w.provisioner, tenantmanager.PlatformActions{
+			return tenantmanager.RegisterActions(w.cells, tenantmanager.PlatformActions{
 				Ops:       &platform.Service{Pool: w.router.PoolFor},
 				Directory: w.directory(state),
 				Notify:    tenantmanager.Notifier{Mailer: state.Mailer},
@@ -148,7 +175,7 @@ func options() app.Options {
 			lc := &lifecycle.Service{Pool: state.Pool}
 			// Off unless TENANT_DROP_AFTER_SECONDS > 0: dropping a database cannot be undone.
 			if secs := env.Int("TENANT_DROP_AFTER_SECONDS", 0); secs > 0 {
-				lc.Databases = w.provisioner
+				lc.Databases = w.cells
 				lc.DropAfter = time.Duration(secs) * time.Second
 			}
 			if secs := env.Int("TENANT_PURGE_INTERVAL_SECONDS", 3600); secs > 0 {
@@ -156,7 +183,7 @@ func options() app.Options {
 			}
 			tenantmanager.Routes(&signup.Service{
 				Pool:        state.Pool,
-				Provisioner: w.provisioner,
+				Provisioner: w.cells,
 				TenantPool:  w.router.PoolFor,
 				Mailer:      state.Mailer,
 				BaseDomain:  baseDomain,
@@ -168,19 +195,19 @@ func options() app.Options {
 
 // wiring is what the actions and routes share.
 type wiring struct {
-	provisioner *provision.Provisioner
-	router      *tenancy.Router // routes a tenant id to that tenant's own database
+	cells  *cells.Cells
+	router *tenancy.Router // routes a tenant id to that tenant's own database
 }
 
 func wire(ctx context.Context, state *web.State) (*wiring, error) {
-	p, store, err := provisioner(ctx)
+	all, store, err := openCells(ctx, state.Pool)
 	if err != nil {
 		return nil, err
 	}
 	router := tenancy.NewRouterForRegistry(state.Pool, registry.New(state.Pool), store)
 	return &wiring{
-		provisioner: p,
-		router:      router,
+		cells:  all,
+		router: router,
 	}, nil
 }
 
@@ -199,18 +226,9 @@ func (w *wiring) directory(state *web.State) tenantmanager.Directory {
 	}
 }
 
-func provisioner(ctx context.Context) (*provision.Provisioner, *dsn.Store, error) {
-	adminURL, template := os.Getenv("TENANT_ADMIN_DATABASE_URL"), os.Getenv("TENANT_DSN_TEMPLATE")
-	if adminURL == "" || template == "" {
-		return nil, nil, fmt.Errorf(
-			"TENANT_ADMIN_DATABASE_URL and TENANT_DSN_TEMPLATE are required",
-		)
-	}
-	admin, err := pgxpool.New(ctx, adminURL)
-	if err != nil {
-		return nil, nil, fmt.Errorf("connecting with TENANT_ADMIN_DATABASE_URL: %w", err)
-	}
-	store, err := dsn.NewStore(template, nil)
+// openCells connects to the servers with the tenant databases. pool is tenant-manager's own database.
+func openCells(ctx context.Context, pool *pgxpool.Pool) (*cells.Cells, *dsn.Store, error) {
+	store, err := dsn.FromEnv(nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -218,9 +236,6 @@ func provisioner(ctx context.Context) (*provision.Provisioner, *dsn.Store, error
 	if dir := os.Getenv("PRODUCT_MIGRATIONS_DIR"); dir != "" {
 		product.FS = os.DirFS(dir)
 	}
-	return &provision.Provisioner{
-		Admin:   admin,
-		DSN:     store.For,
-		Migrate: provision.ProductMigrations(product),
-	}, store, nil
+	all, err := cells.FromEnv(ctx, pool, store, provision.ProductMigrations(product))
+	return all, store, err
 }

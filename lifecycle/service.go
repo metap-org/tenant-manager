@@ -33,6 +33,11 @@ type Databases interface {
 	Drop(ctx context.Context, id uuid.UUID) error
 }
 
+// Retired is what Databases may also offer: the databases that moving a tenant to another cell left behind.
+type Retired interface {
+	DropRetired(ctx context.Context, before time.Time) ([]string, error)
+}
+
 // Service works on tenant-manager's own database.
 type Service struct {
 	Pool *pgxpool.Pool
@@ -194,6 +199,15 @@ func (s *Service) RunPurge(ctx context.Context, interval time.Duration) {
 			}
 			for _, id := range dropped {
 				slog.Info("tenant database dropped", "tenant_id", id)
+			}
+			if moved, ok := s.Databases.(Retired); ok {
+				names, err := moved.DropRetired(ctx, time.Now().Add(-s.DropAfter))
+				if err != nil && ctx.Err() == nil {
+					slog.Error("dropping databases of moved tenants failed", standard.LogError, err)
+				}
+				for _, name := range names {
+					slog.Info("old database of a moved tenant dropped", "database", name)
+				}
 			}
 		}
 		select {
