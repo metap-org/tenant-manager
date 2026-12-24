@@ -7,6 +7,8 @@
 //
 // `tenant-manager move-tenant <id> <cell>` takes a tenant to another server, see package cells.
 //
+// `tenant-manager limit-tenant <id> [name=number]...` shows and changes the limits of a tenant, see registry.SetLimits.
+//
 // Environment (besides metap's own: DATABASE_URL, JWKS_KEYS_DIR, ...):
 //
 //	TENANT_ADMIN_DATABASE_URL  a role that may CREATE and DROP DATABASE on the tenant server
@@ -29,8 +31,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -67,7 +73,8 @@ import (
 
 func main() {
 	config.MustLoadFileFromEnv()
-	if len(os.Args) > 1 && (os.Args[1] == "migrate-tenants" || os.Args[1] == "move-tenant") {
+	if len(os.Args) > 1 &&
+		slices.Contains([]string{"migrate-tenants", "move-tenant", "limit-tenant"}, os.Args[1]) {
 		if err := command(os.Args[1], os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", os.Args[1], err)
 			os.Exit(1)
@@ -114,6 +121,53 @@ func moveTenant(ctx context.Context, all *cells.Cells, args []string, out io.Wri
 	return all.Move(ctx, id, args[1], func(line string) { fmt.Fprintln(out, line) })
 }
 
+// limitTenant is `limit-tenant <id> [name=number]...`. Without a number the tenant has the limit of everybody again.
+func limitTenant(
+	ctx context.Context,
+	tenants *registry.Registry,
+	args []string,
+	out io.Writer,
+) error {
+	if len(args) == 0 {
+		return errors.New("use limit-tenant <tenant id> [name=number]")
+	}
+	id, err := uuid.Parse(args[0])
+	if err != nil {
+		return err
+	}
+	change := map[string]*int64{}
+	for _, arg := range args[1:] {
+		name, value, ok := strings.Cut(arg, "=")
+		if !ok {
+			return fmt.Errorf("%q is not name=number", arg)
+		}
+		change[name] = nil
+		if value != "" {
+			limit, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return fmt.Errorf("%q is not name=number", arg)
+			}
+			change[name] = &limit
+		}
+	}
+	var limits map[string]int64
+	if len(change) > 0 {
+		limits, err = tenants.SetLimits(ctx, id, change)
+	} else {
+		limits, err = tenants.Limits(ctx, id)
+	}
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(limits)) {
+		fmt.Fprintf(out, "%s=%d\n", name, limits[name])
+	}
+	if len(limits) == 0 {
+		fmt.Fprintln(out, "no limits of its own")
+	}
+	return nil
+}
+
 // command runs what is no service: it works on the tenants and ends.
 func command(name string, args []string) error {
 	// A move that is told to stop opens the tenant again.
@@ -124,6 +178,9 @@ func command(name string, args []string) error {
 		return fmt.Errorf("connecting with DATABASE_URL: %w", err)
 	}
 	defer pool.Close()
+	if name == "limit-tenant" {
+		return limitTenant(ctx, registry.New(pool), args, os.Stdout)
+	}
 	all, _, err := openCells(ctx, pool)
 	if err != nil {
 		return err

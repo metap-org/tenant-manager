@@ -26,6 +26,9 @@ const (
 	FieldCell = "cell"
 	// FieldMovingTo is set while the database moves to that cell. Nobody is served in that time.
 	FieldMovingTo = "movingTo"
+	// FieldLimits is what this tenant may use when that differs from what the product gives everybody, as an
+	// object of whole numbers (registry.SetLimits).
+	FieldLimits = "limits"
 )
 
 // RolePlatformAdmin is the role of the people who run the platform. They are accounts of tenant-manager's
@@ -83,6 +86,8 @@ func TenantEntity() metadata.EntityDefinition {
 	cell.System = metadata.Ptr(true)
 	movingTo := metadata.NewField(FieldMovingTo, "Moving to cell", metadata.KindString)
 	movingTo.System = metadata.Ptr(true)
+	limits := metadata.NewField(FieldLimits, "Limits", metadata.KindJSON)
+	limits.System = metadata.Ptr(true)
 	return metadata.EntityDefinition{
 		Name:      Tenants,
 		Label:     "Tenant",
@@ -97,6 +102,7 @@ func TenantEntity() metadata.EntityDefinition {
 			effective,
 			cell,
 			movingTo,
+			limits,
 		},
 		ListViews: []metadata.EntityListView{{
 			Name: "default", Label: "Default",
