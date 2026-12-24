@@ -28,6 +28,20 @@ const DefaultCell = "default"
 
 var cellName = regexp.MustCompile(`^[a-z][a-z0-9]{0,19}$`)
 
+// NewOneCellStore builds a Store for a process that serves one cell (registry.InCell). It knows no other server.
+func NewOneCellStore(cell, template string, next secrets.Store) (*Store, error) {
+	if !cellName.MatchString(cell) {
+		return nil, fmt.Errorf("a cell is named with up to 20 characters a-z0-9, not %q", cell)
+	}
+	if strings.Count(template, placeholder) != 1 {
+		return nil, fmt.Errorf("the DSN template must contain %s exactly once", placeholder)
+	}
+	return &Store{
+		templates: map[string]string{cell: template},
+		next:      next,
+	}, nil
+}
+
 // Ref names a database in a cell, for DbCredentials.
 func Ref(cell, database string) string {
 	if cell == "" || cell == DefaultCell {

@@ -4,6 +4,7 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +22,11 @@ import (
 )
 
 // Registry reads tenants from tenant-manager's own database.
-type Registry struct{ pool *pgxpool.Pool }
+type Registry struct {
+	pool *pgxpool.Pool
+	// cell is the only one that this process serves, "" for all.
+	cell string
+}
 
 var (
 	_ tenancy.TenantRegistry = (*Registry)(nil)
@@ -30,6 +35,46 @@ var (
 
 // New builds a Registry over tenant-manager's database.
 func New(pool *pgxpool.Pool) *Registry { return &Registry{pool: pool} }
+
+// InCell is the same Registry for a process that serves the tenants of one cell: List leaves out the others, and
+// Get refuses them with ErrElsewhere. A metap with tenancy.PartialRegistry answers 421 then, and package cellproxy
+// sends the request to the right cell.
+func (r *Registry) InCell(cell string) *Registry {
+	return &Registry{
+		pool: r.pool,
+		cell: cell,
+	}
+}
+
+// Partial is whether the Registry leaves out tenants, see InCell.
+func (r *Registry) Partial() bool { return r.cell != "" }
+
+// ErrElsewhere is a tenant of another cell. metap knows it by its method.
+var ErrElsewhere error = elsewhere{}
+
+type elsewhere struct{}
+
+func (elsewhere) Error() string         { return "this tenant is in another cell" }
+func (elsewhere) TenantElsewhere() bool { return true }
+
+// Cell is where the tenant is, "" for one that this registry has never heard of.
+func (r *Registry) Cell(ctx context.Context, id uuid.UUID) (string, error) {
+	var cell string
+	err := r.pool.QueryRow(
+		ctx,
+		fmt.Sprintf(
+			`SELECT coalesce(%q, $2) FROM %s WHERE id = $1`,
+			entities.FieldCell,
+			entities.TableName,
+		),
+		id,
+		dsn.DefaultCell,
+	).Scan(&cell)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return cell, err
+}
 
 // Get routes a tenant id. A tenant this registry has never heard of is refused (deleted), never
 // served from somewhere else: the Router would otherwise treat "no row" as the shared database.
@@ -46,11 +91,15 @@ func (r *Registry) Get(ctx context.Context, id uuid.UUID) (*tenancy.TenantRoutin
 		),
 		id,
 	).Scan(&state, &cell, &movingTo)
-	if errors.Is(err, pgx.ErrNoRows) {
+	unknown := errors.Is(err, pgx.ErrNoRows)
+	if unknown {
 		state, err = entities.StateDeleted, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !unknown && r.cell != "" && r.cell != cmp.Or(cell, dsn.DefaultCell) {
+		return nil, ErrElsewhere
 	}
 	status, err := status(state, movingTo)
 	if err != nil {
@@ -74,15 +123,19 @@ func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 		ctx,
 		fmt.Sprintf(
 			`SELECT id, %q, created_at, coalesce(%q, ''), coalesce(%q, '') FROM %s
-			 WHERE deleted = false AND %q IN ($1, $2) ORDER BY created_at, id`,
+			 WHERE deleted = false AND %q IN ($1, $2) AND ($3 = '' OR coalesce(%q, $4) = $3)
+			 ORDER BY created_at, id`,
 			entities.FieldState,
 			entities.FieldCell,
 			entities.FieldMovingTo,
 			entities.TableName,
 			entities.FieldState,
+			entities.FieldCell,
 		),
 		entities.StateActive,
 		entities.StateSuspended,
+		r.cell,
+		dsn.DefaultCell,
 	)
 	if err != nil {
 		return nil, err

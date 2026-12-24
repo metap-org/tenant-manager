@@ -333,6 +333,12 @@ func (c *Cells) retireOthers(
 		if cell.Name == current.Name {
 			continue
 		}
+		if err := c.moveJobs(ctx, id, cell, current); err != nil {
+			return fmt.Errorf(
+				"the tenant moved, but its jobs are still in cell %s: run the move again: %w",
+				cell.Name, err,
+			)
+		}
 		there, err := cell.has(ctx, provision.DatabaseName(id))
 		if err != nil {
 			return fmt.Errorf("looking for the old database in cell %s: %w", cell.Name, err)
