@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -286,6 +287,23 @@ func TestAfterACrash(t *testing.T) {
 	require.Equal(t, tenancy.StatusActive, w.routing(t, back).Status)
 	w.in(t, dsn.DefaultCell, back, `INSERT INTO pod.orders (note) VALUES ('old')`)
 	require.Error(t, w.try(t, "b", back, `SELECT 1`))
+}
+
+func TestToolsOfAnotherVersionAreRefusedFirst(t *testing.T) {
+	w := newWorld(t)
+	id := w.add(t)
+	for _, version := range []string{"9", "99"} {
+		tools := t.TempDir()
+		for _, name := range []string{"pg_dump", "pg_restore"} {
+			//nolint:gosec // It must be a program.
+			require.NoError(t, os.WriteFile(filepath.Join(tools, name),
+				[]byte("#!/bin/sh\necho '"+name+" (PostgreSQL) "+version+".1'\n"), 0o700))
+		}
+		t.Setenv("PATH", tools+string(os.PathListSeparator)+"/usr/bin:/bin")
+		err := w.Move(t.Context(), id, "b", func(line string) { t.Error("it began: " + line) })
+		require.ErrorContains(t, err, "pg_dump is of Postgres "+version)
+	}
+	require.Equal(t, tenancy.StatusActive, w.routing(t, id).Status)
 }
 
 func TestADatabaseThatNobodyExpectsStays(t *testing.T) {

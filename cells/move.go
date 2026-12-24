@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,7 +31,8 @@ var ErrBusy = errors.New("somebody moves this tenant now")
 const retired = "moved_"
 
 // Move takes the database of a tenant to another cell. Nobody is served meanwhile: about a minute, and as long as
-// the copy takes. It needs pg_dump and pg_restore.
+// the copy takes. It needs pg_dump and pg_restore, not older than the server it comes from and not newer than the
+// one it goes to.
 //
 // The old database refuses writes before the copy starts, also those of a service that has not heard of the move.
 // When something fails before the end, the tenant stays where it was. When this process dies, the tenant stays
@@ -38,11 +41,6 @@ func (c *Cells) Move(ctx context.Context, id uuid.UUID, to string, say func(stri
 	target, err := c.named(to)
 	if err != nil {
 		return err
-	}
-	for _, program := range []string{"pg_dump", "pg_restore"} {
-		if _, err := exec.LookPath(program); err != nil {
-			return err
-		}
 	}
 	return c.alone(ctx, id, func() error {
 		at, err := c.row(ctx, id)
@@ -137,6 +135,9 @@ func (c *Cells) alone(ctx context.Context, id uuid.UUID, do func() error) error 
 
 // check finds what would stop the move, before anybody notices it.
 func (c *Cells) check(ctx context.Context, id uuid.UUID, source, target *Cell, again bool) error {
+	if err := fits(ctx, source, target); err != nil {
+		return err
+	}
 	there, err := source.has(ctx, provision.DatabaseName(id))
 	if err != nil {
 		return err
@@ -156,6 +157,66 @@ func (c *Cells) check(ctx context.Context, id uuid.UUID, source, target *Cell, a
 		)
 	}
 	return nil
+}
+
+// fits compares the versions of the tools with those of the servers. pg_dump refuses a newer server, and
+// pg_restore sends settings that an older one does not know.
+func fits(ctx context.Context, source, target *Cell) error {
+	from, err := source.major(ctx)
+	if err != nil {
+		return err
+	}
+	to, err := target.major(ctx)
+	if err != nil {
+		return err
+	}
+	if from > to {
+		return fmt.Errorf(
+			"cell %s has Postgres %d, and cell %s has %d: a tenant cannot move to an older one",
+			source.Name, from, target.Name, to,
+		)
+	}
+	for _, name := range []string{"pg_dump", "pg_restore"} {
+		said, err := exec.CommandContext(ctx, name, "--version").Output()
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		version, err := majorOf(string(said))
+		if err != nil {
+			return err
+		}
+		if version < from || version > to {
+			return fmt.Errorf(
+				"%s is of Postgres %d, and this move needs %d to %d",
+				name,
+				version,
+				from,
+				to,
+			)
+		}
+	}
+	return nil
+}
+
+var toolVersion = regexp.MustCompile(`\(PostgreSQL\) (\d+)`)
+
+// majorOf reads what a tool of Postgres says for --version, such as "pg_dump (PostgreSQL) 16.4 (Debian ...)".
+func majorOf(said string) (int, error) {
+	found := toolVersion.FindStringSubmatch(said)
+	if found == nil {
+		return 0, fmt.Errorf("no version of Postgres in %q", said)
+	}
+	return strconv.Atoi(found[1])
+}
+
+func (c *Cell) major(ctx context.Context) (int, error) {
+	var version int
+	err := c.Admin.QueryRow(ctx, `SELECT current_setting('server_version_num')::int / 10000`).
+		Scan(&version)
+	if err != nil {
+		return 0, fmt.Errorf("asking cell %s: %w", c.Name, err)
+	}
+	return version, nil
 }
 
 func (c *Cells) copy(

@@ -72,7 +72,7 @@ của nó.
 `migrate-tenants` xong một cell mới sang cell sau, và dừng ở cell có lỗi. Đặt một cell thử lên đầu `TENANT_CELLS` thì migration
 hỏng không lan ra các cell khác.
 
-**Chuyển một tenant:** `move-tenant <id> b`, cần `pg_dump` và `pg_restore` không cũ hơn server.
+**Chuyển một tenant:** `move-tenant <id> b`, cần `pg_dump` và `pg_restore` không cũ hơn server nguồn và không mới hơn server đích.
 
 1. Tenant trả 503 (`migrating`). Lệnh chờ 35 giây, vì sản phẩm nhớ câu trả lời của registry trong 30 giây.
 2. DB cũ bị khoá ghi và mọi kết nối bị cắt, nên một dịch vụ chưa biết tin cũng không ghi thêm được.
