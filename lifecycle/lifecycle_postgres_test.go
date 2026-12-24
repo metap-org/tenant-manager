@@ -4,8 +4,10 @@ package lifecycle_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -295,4 +297,83 @@ func TestDropExpiredDropsOnlyDeletedTenantsPastTheGrace(t *testing.T) {
 	dropped, err = svc.DropExpired(ctx, p, now, 24*time.Hour)
 	require.NoError(t, err)
 	assert.Empty(t, dropped, "a second sweep has nothing left to do")
+}
+
+// shelf is the storage of a product: how many files each tenant has.
+type shelf struct {
+	files map[uuid.UUID]int
+	stuck uuid.UUID
+}
+
+func (s *shelf) StoredTenants(context.Context) ([]uuid.UUID, error) {
+	return slices.Collect(maps.Keys(s.files)), nil
+}
+
+func (s *shelf) DeleteTenant(_ context.Context, tenant uuid.UUID) (int, error) {
+	if tenant == s.stuck {
+		return 0, errors.New("the storage says no")
+	}
+	n := s.files[tenant]
+	s.files[tenant] = 0 // the storage may go on naming the tenant
+	return n, nil
+}
+
+func TestFilesGoOnlyWithATenantThatIsDeletedPastTheGrace(t *testing.T) {
+	pool, svc := setup(t)
+	ctx := context.Background()
+	now := time.Now()
+	const grace = 24 * time.Hour
+	long := func(state string) uuid.UUID {
+		id := addTenant(t, pool, uuid.NewString(), state, "")
+		_, err := pool.Exec(ctx, fmt.Sprintf(`UPDATE %s SET updated_at = $2 WHERE id = $1`, entities.TableName),
+			id, now.Add(-2*grace))
+		require.NoError(t, err)
+		return id
+	}
+	deleted, stuck := long(entities.StateDeleted), long(entities.StateDeleted)
+	stays := []uuid.UUID{
+		long(entities.StateActive), long(entities.StateSuspended), long(entities.StateProvisioning),
+		addTenant(t, pool, "Fresh", entities.StateDeleted, ""), uuid.New(), uuid.Nil,
+	}
+	files := &shelf{files: map[uuid.UUID]int{deleted: 3, stuck: 4}, stuck: stuck}
+	for _, id := range stays {
+		files.files[id] = 1
+	}
+
+	removed, err := svc.RemoveExpiredFiles(ctx, files, now, grace)
+	assert.ErrorContains(t, err, stuck.String())
+	assert.Equal(t, []uuid.UUID{deleted}, removed, "one that fails does not stop the others")
+	files.stuck = uuid.Nil
+	removed, err = svc.RemoveExpiredFiles(ctx, files, now, grace)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{stuck}, removed)
+	removed, err = svc.RemoveExpiredFiles(ctx, files, now, grace)
+	require.NoError(t, err)
+	assert.Empty(t, removed)
+	for _, id := range stays {
+		assert.Equal(t, 1, files.files[id], id)
+	}
+}
+
+// The whole way of a mistake: asked for, cancelled on the last day, and no sweep took anything.
+func TestAWorkspaceThatComesBackHasItsFiles(t *testing.T) {
+	pool, svc := setup(t)
+	ctx := context.Background()
+	asked := time.Now().Add(-tenancy.DefaultDeletionRetention + time.Hour)
+	id := addTenant(t, pool, "Acme", entities.StateActive, "")
+	files := &shelf{files: map[uuid.UUID]int{id: 2}}
+	require.NoError(t, svc.RequestDeletion(ctx, id, asked, tenancy.DefaultDeletionRetention))
+	for _, step := range []func() error{
+		func() error { return nil },
+		func() error { return svc.CancelDeletion(ctx, id, time.Now()) },
+	} {
+		require.NoError(t, step())
+		purged, err := svc.PurgeDue(ctx, time.Now())
+		require.NoError(t, err)
+		assert.Empty(t, purged)
+		_, err = svc.RemoveExpiredFiles(ctx, files, time.Now().Add(time.Hour), time.Second)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, entities.StateActive, stateOf(t, pool, id))
+	assert.Equal(t, 2, files.files[id])
 }

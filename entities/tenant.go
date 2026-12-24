@@ -44,6 +44,8 @@ const (
 	ActionRequestOwnerRecovery  = "requestOwnerRecovery"
 	ActionCompleteOwnerRecovery = "completeOwnerRecovery"
 	ActionCancelOwnerRecovery   = "cancelOwnerRecovery"
+	// ActionCancelDeletion reopens a tenant whose owner asked to delete it, while it still waits.
+	ActionCancelDeletion = "cancelDeletion"
 )
 
 // The states of a tenant. A tenant's database is always named from its id (see provision.DatabaseName), so
@@ -131,6 +133,11 @@ func TenantEntity() metadata.EntityDefinition {
 				ActionCancelOwnerRecovery,
 				"Cancel owner recovery",
 				"Cancel the pending recovery.",
+			),
+			platformAction(
+				ActionCancelDeletion,
+				"Cancel deletion",
+				"Reopen a tenant whose owner asked to delete it, for an owner who lost the emailed link.",
 			),
 		},
 	}

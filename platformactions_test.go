@@ -3,6 +3,7 @@ package tenantmanager
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/action/actiontest"
 	"github.com/metap-org/metap/pkg/auth/identity"
+	"github.com/metap-org/metap/pkg/tenancy"
 
 	"github.com/metap-org/tenant-manager/entities"
 	"github.com/metap-org/tenant-manager/platform"
@@ -196,4 +198,29 @@ func trimQuotes(s string) string {
 		return s[1 : len(s)-1]
 	}
 	return s
+}
+
+func TestADeletionThatWaitsCanBeCancelled(t *testing.T) {
+	lifecycle := tenancy.NewMemoryLifecycle()
+	actions := platformActions(&fakeOps{})
+	actions.Lifecycle = lifecycle
+	id := uuid.New()
+	run := func() actiontest.Result {
+		return actiontest.Run(
+			actions.CancelDeletion(),
+			actiontest.Call(entities.Tenants, entities.ActionCancelDeletion, id, nil,
+				actiontest.Caller(entities.RolePlatformAdmin)),
+			func(r *actiontest.Records) {
+				r.Store(entities.Tenants, id, map[string]any{"name": "acme", "state": entities.StateSuspended})
+			},
+		)
+	}
+	se, ok := action.AsError(run().Err)
+	require.True(t, ok)
+	assert.EqualValues(t, http.StatusConflict, se.Status, "nobody asked to delete it")
+
+	require.NoError(t, lifecycle.RequestDeletion(context.Background(), id, time.Now(), time.Hour))
+	require.NoError(t, run().Err)
+	_, waits := lifecycle.DeletionAt(id)
+	assert.False(t, waits)
 }

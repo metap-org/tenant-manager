@@ -125,7 +125,7 @@ Header client đã gửi được giữ nguyên; Host lạ đi qua không đổi
 
 ## Xoá workspace từ dịch vụ của tenant
 
-Owner của một workspace xin xoá qua `/admin/owner/delete` của dịch vụ sản phẩm; dịch vụ đó gọi tenant-manager:
+Owner của một workspace xin xoá qua `POST /admin/workspace/deletion` của dịch vụ sản phẩm; dịch vụ đó gọi tenant-manager:
 
 ```go
 app.Options{
@@ -134,4 +134,11 @@ app.Options{
 }
 ```
 
-tenant-manager chuyển tenant sang `suspended` và hẹn `deletionEffectiveAt`; link huỷ trong email dùng được đến lúc đó, sau đó vòng quét đánh dấu `deleted`. DB chỉ bị xoá khi người vận hành bật `TENANT_DROP_AFTER_SECONDS`: cùng vòng quét gọi `provision.Drop` cho tenant `deleted` quá thời gian đó, gồm cả DB một signup lỗi để lại; DB không có dòng tenant, hoặc tenant ở trạng thái khác, không bao giờ bị đụng tới. Không bật thì DB ở nguyên và `provision.Drop` là việc của người vận hành. Bí mật dùng chung là niềm tin giữa các backend của người vận hành (chúng đã truy cập được DB của mọi tenant); admin của tenant không bao giờ thấy nó.
+tenant-manager chuyển tenant sang `suspended` và hẹn `deletionEffectiveAt`; link huỷ trong email dùng được đến lúc đó, sau đó vòng quét đánh dấu `deleted`. Owner mất link thì platform admin gọi action `cancelDeletion` của tenant. DB chỉ bị xoá khi người vận hành bật `TENANT_DROP_AFTER_SECONDS`: cùng vòng quét gọi `provision.Drop` cho tenant `deleted` quá thời gian đó, gồm cả DB một signup lỗi để lại; DB không có dòng tenant, hoặc tenant ở trạng thái khác, không bao giờ bị đụng tới. Không bật thì DB ở nguyên và `provision.Drop` là việc của người vận hành. File của tenant nằm trong kho của sản phẩm nên tenant-manager không xoá được. Sản phẩm tự chạy vòng quét, với cùng quy tắc và cùng thời gian chờ:
+
+```go
+manager := &lifecycle.Service{Pool: managerPool}
+go manager.RunRemoveFiles(ctx, files, dropAfter, time.Hour) // files: storage.TenantRemover của metap, ví dụ s3store
+```
+
+Bí mật dùng chung là niềm tin giữa các backend của người vận hành (chúng đã truy cập được DB của mọi tenant); admin của tenant không bao giờ thấy nó.

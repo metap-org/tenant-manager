@@ -159,6 +159,7 @@ func options() app.Options {
 				Ops:       &platform.Service{Pool: w.router.PoolFor},
 				Directory: w.directory(state),
 				Notify:    tenantmanager.Notifier{Mailer: state.Mailer},
+				Lifecycle: &lifecycle.Service{Pool: state.Pool},
 			})(state, reg)
 		},
 		Routes: func(r *web.Router, state *web.State) {

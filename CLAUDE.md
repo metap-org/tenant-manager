@@ -32,6 +32,8 @@ It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`).
 - A database is dropped only by `Provisioner.Drop`: called explicitly, or by the deleted-tenant sweep
   (`lifecycle.Service.DropExpired`), which is off unless `TENANT_DROP_AFTER_SECONDS` > 0 and touches only a tenant
   row in state `deleted` for at least that long, never a database with no row.
+- The files of a tenant are in the storage of the product, so the product removes them with
+  `lifecycle.Service.RunRemoveFiles`, by the same rule and with the same time.
 - `cells.Move` never drops the database that counts: the old one is renamed to `moved_*`, and only the sweep above or an
   operator drops it. It must stay safe for a service that has not heard of the move.
 - Never store a tenant's DSN or credential per tenant; the template is the one operator secret.
