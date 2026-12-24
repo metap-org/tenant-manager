@@ -87,8 +87,3 @@ func OwnerRecoveryEntity() metadata.EntityDefinition {
 		}},
 	}
 }
-
-func init() {
-	metadata.SubmitEntity(SupportSessionEntity)
-	metadata.SubmitEntity(OwnerRecoveryEntity)
-}

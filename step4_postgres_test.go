@@ -33,7 +33,12 @@ func (w *world) signups() *signup.Service {
 func (w *world) registerViaSignup(t *testing.T, email, password, name string) *signup.Registered {
 	t.Helper()
 	ctx := context.Background()
-	token, err := signup.Create(ctx, w.pool, email, name, "Ann", password, time.Now())
+	token, err := signup.Create(ctx, w.pool, signup.Registration{
+		Email:       email,
+		Password:    password,
+		TenantName:  name,
+		DisplayName: "Ann",
+	}, "", time.Now())
 	require.NoError(t, err)
 	out, err := w.signups().Verify(ctx, token)
 	require.NoError(t, err)
@@ -98,10 +103,12 @@ func TestASignupWithATakenNameKeepsItsLink(t *testing.T) {
 	token, err := signup.Create(
 		ctx,
 		w.pool,
-		"bob@acme.io",
-		"Acme",
+		signup.Registration{
+			Email:      "bob@acme.io",
+			Password:   "a-long-password",
+			TenantName: "Acme",
+		},
 		"",
-		"a-long-password",
 		time.Now(),
 	)
 	require.NoError(t, err)
@@ -116,6 +123,50 @@ func TestASignupWithATakenNameKeepsItsLink(t *testing.T) {
 	out, err := w.signups().Verify(ctx, token)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.provisioner.Drop(context.Background(), out.TenantID) })
+}
+
+func TestAWorkspaceAnswersOnTheAddressOfItsSignup(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	svc := w.signups()
+	svc.BaseDomain = "app.example.com"
+	reg := signup.Registration{
+		Email:      "ann@acme.io",
+		Password:   "a-long-password",
+		TenantName: "Acme",
+		Address:    "Acme",
+	}
+	require.NoError(t, svc.Request(ctx, reg))
+	pending := func(name string) string {
+		var host string
+		require.NoError(t, w.pool.QueryRow(ctx,
+			`SELECT hostname FROM tm.tm_signups WHERE tenant_name = $1`, name).Scan(&host))
+		return host
+	}
+	host := pending("Acme")
+	assert.Equal(t, "acme.app.example.com", host)
+
+	first, err := signup.Create(ctx, w.pool, reg, host, time.Now())
+	require.NoError(t, err)
+	reg.TenantName = "Acme too"
+	second, err := signup.Create(ctx, w.pool, reg, host, time.Now())
+	require.NoError(t, err)
+
+	out, err := svc.Verify(ctx, first)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = w.provisioner.Drop(context.Background(), out.TenantID) })
+	assert.Equal(t, host, out.Hostname)
+	got, err := resolve.New(w.pool).Resolve(ctx, "ACME.app.example.com:8080", "")
+	require.NoError(t, err)
+	assert.Equal(t, out.TenantID, got)
+
+	// The address is refused when it is asked for, and when two people had asked before either confirmed.
+	require.ErrorIs(t, svc.Request(ctx, reg), signup.ErrAddressTaken)
+	_, err = svc.Verify(ctx, second)
+	require.ErrorIs(t, err, signup.ErrAddressTaken)
+
+	reg.Address = "www"
+	require.ErrorIs(t, svc.Request(ctx, reg), signup.ErrInvalidAddress)
 }
 
 func TestTheResolverFindsAnActiveTenantByHostOrHeaderAndRefusesTheRest(t *testing.T) {
