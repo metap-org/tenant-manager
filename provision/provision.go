@@ -3,12 +3,15 @@ package provision
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/metap-org/metap/migrations"
 	"github.com/metap-org/metap/pkg/db"
@@ -63,6 +66,50 @@ func (p *Provisioner) Provision(ctx context.Context, id uuid.UUID) (string, erro
 		return "", fmt.Errorf("migrating database %s: %w", name, err)
 	}
 	return name, nil
+}
+
+// Upgrade migrates the database that a tenant already has. Unlike Provision it creates nothing, so a
+// tenant whose database is missing is an error and does not come back empty.
+func (p *Provisioner) Upgrade(ctx context.Context, id uuid.UUID) error {
+	name := DatabaseName(id)
+	dsn, err := p.DSN(name)
+	if err != nil {
+		return err
+	}
+	if err := p.Migrate(ctx, dsn); err != nil {
+		return fmt.Errorf("migrating database %s: %w", name, err)
+	}
+	return nil
+}
+
+// UpgradeAll runs Upgrade for each tenant, at most parallel at a time, and tells done about each. One
+// that fails does not stop the others. The error joins all failures.
+func (p *Provisioner) UpgradeAll(
+	ctx context.Context, ids []uuid.UUID, parallel int, done func(id uuid.UUID, err error),
+) error {
+	var (
+		group errgroup.Group
+		mu    sync.Mutex
+		all   []error
+	)
+	group.SetLimit(max(parallel, 1))
+	for _, id := range ids {
+		group.Go(func() error {
+			err := ctx.Err()
+			if err == nil {
+				err = p.Upgrade(ctx, id)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				all = append(all, err)
+			}
+			done(id, err)
+			return nil
+		})
+	}
+	_ = group.Wait()
+	return errors.Join(all...)
 }
 
 // Drop removes the tenant's database and everything in it. It is the one destructive call here and

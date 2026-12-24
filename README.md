@@ -32,7 +32,13 @@ router := tenancy.NewRouter(productPool, tenancy.NewRegistryCache(registry.New(m
 ```bash
 go run ./cmd/tenant-manager migrate up        # bảng của tenant-manager
 go run ./cmd/tenant-manager                   # service
+go run ./cmd/tenant-manager migrate-tenants   # đưa DB của mọi tenant đã có lên migration của bản này
 ```
+
+DB mới nhận migration lúc được tạo. DB đã có chỉ nhận migration mới (của metap và của sản phẩm) khi chạy
+`migrate-tenants`, nên hãy chạy nó ở mỗi lần phát hành có migration, trước khi bản mới của sản phẩm khởi động. Lệnh đi qua
+tenant `active` và `suspended`, không tạo DB nào, chạy lại được. Một tenant lỗi không chặn các tenant khác, nhưng lệnh kết
+thúc với mã 1. `MIGRATE_TENANTS_PARALLEL`: số DB làm cùng lúc (mặc định 4).
 
 Biến môi trường, ngoài các biến của metap (`DATABASE_URL`, `JWKS_KEYS_DIR`, ...):
 

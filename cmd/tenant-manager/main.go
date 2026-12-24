@@ -2,6 +2,9 @@
 // one database each has. A product plugs its registry into metap's tenancy.Router
 // (see package registry); this binary is the administration side.
 //
+// `tenant-manager migrate-tenants` migrates the databases of all tenants and ends. Run it with each
+// release that has new migrations, before the product's new version starts.
+//
 // Environment (besides metap's own: DATABASE_URL, JWKS_KEYS_DIR, ...):
 //
 //	TENANT_ADMIN_DATABASE_URL  a role that may CREATE and DROP DATABASE on the tenant server
@@ -16,6 +19,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"sync"
@@ -52,7 +56,54 @@ import (
 
 func main() {
 	config.MustLoadFileFromEnv()
+	if len(os.Args) > 1 && os.Args[1] == "migrate-tenants" {
+		if err := migrateTenants(context.Background(), os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "migrate-tenants:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	app.Main(options())
+}
+
+// migrateTenants brings the database of every active and suspended tenant to the migrations of this
+// release: those of metap, then the product's. A new tenant gets them when it is provisioned. It can
+// run again, also after a failure, and next to a running service.
+func migrateTenants(ctx context.Context, out io.Writer) error {
+	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return fmt.Errorf("connecting with DATABASE_URL: %w", err)
+	}
+	defer pool.Close()
+	p, _, err := provisioner(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.Admin.Close()
+	tenants, err := registry.New(pool).List(ctx)
+	if err != nil {
+		return fmt.Errorf("listing the tenants: %w", err)
+	}
+	ids := make([]uuid.UUID, 0, len(tenants))
+	for _, tenant := range tenants {
+		ids = append(ids, tenant.ID)
+	}
+	failed := 0
+	err = p.UpgradeAll(
+		ctx,
+		ids,
+		env.Int("MIGRATE_TENANTS_PARALLEL", 4),
+		func(id uuid.UUID, err error) {
+			if err != nil {
+				failed++
+				fmt.Fprintf(out, "%s failed\n", id)
+				return
+			}
+			fmt.Fprintf(out, "%s ok\n", id)
+		},
+	)
+	fmt.Fprintf(out, "%d migrated, %d failed\n", len(ids)-failed, failed)
+	return err
 }
 
 func options() app.Options {

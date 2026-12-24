@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -119,6 +120,51 @@ func TestProvisioningTwiceCreatesNothingNew(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.provisioner.Provision(ctx, id)
 	require.NoError(t, err, "a half-finished provision can be run again")
+}
+
+func TestTenantsThatExistGetTheMigrationsOfANewRelease(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	a, b := w.addTenant(t, entities.StateActive), w.addTenant(t, entities.StateSuspended)
+	for _, id := range []uuid.UUID{a, b} {
+		t.Cleanup(func() { _ = w.provisioner.Drop(context.Background(), id) })
+		_, err := w.provisioner.Provision(ctx, id)
+		require.NoError(t, err)
+	}
+	gone := w.addTenant(t, entities.StateActive)
+
+	w.provisioner.Migrate = provision.ProductMigrations(dbmigrate.Product{
+		Name: "shop",
+		FS:   fstest.MapFS{"0001_things.up.sql": {Data: []byte("CREATE TABLE things (id int)")}},
+	})
+	results := map[uuid.UUID]error{}
+	err := w.provisioner.UpgradeAll(ctx, []uuid.UUID{gone, a, b}, 2, func(id uuid.UUID, err error) {
+		results[id] = err
+	})
+	require.ErrorContains(
+		t,
+		err,
+		provision.DatabaseName(gone),
+		"one failure does not stop the others",
+	)
+	require.Len(t, results, 3)
+	for _, id := range []uuid.UUID{a, b} {
+		require.NoError(t, results[id])
+		url, err := w.store.For(provision.DatabaseName(id))
+		require.NoError(t, err)
+		pool, err := pgxpool.New(ctx, url)
+		require.NoError(t, err)
+		var has bool
+		require.NoError(
+			t,
+			pool.QueryRow(ctx, `SELECT to_regclass('things') IS NOT NULL`).Scan(&has),
+		)
+		pool.Close()
+		assert.True(t, has)
+	}
+	existing, err := w.provisioner.Existing(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, existing, gone, "a missing database does not come back empty")
 }
 
 func TestATenantThatIsNotActiveOrIsUnknownIsRefused(t *testing.T) {
