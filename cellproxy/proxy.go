@@ -12,6 +12,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,19 +27,33 @@ const (
 	elsewhere = "X-Tenant-Elsewhere"
 	// replayable is the largest body that is kept, to send it again to another cell.
 	replayable = 1 << 20
-	// perCell is the most connections to one service of one cell, so that one which hangs does not take all.
+	// replayableAll is how much of them all requests together keep. Beyond it a request is sent once only.
+	replayableAll = 64 << 20
+	// perCell is the most requests at a time to one service of one cell. More are refused and do not wait here, as a
+	// cell that hangs would take the memory of all others.
 	perCell = 1000
 )
 
-var errMoving = errors.New("no cell serves this tenant right now")
+var (
+	errMoving = errors.New("no cell serves this tenant right now")
+	errFull   = errors.New("it has too many requests")
+)
 
 // Proxy sends requests to one service, which every cell has.
 type Proxy struct {
 	finder *Finder
-	cells  map[string]*url.URL
+	cells  map[string]*cell
 	home   string
+	kept   atomic.Int64
 	next   http.RoundTripper
 	proxy  *httputil.ReverseProxy
+}
+
+// cell is the service in one cell.
+type cell struct {
+	at *url.URL
+	// places has an entry for each request that runs.
+	places chan struct{}
 }
 
 var (
@@ -50,7 +66,7 @@ var (
 func New(finder *Finder, cells map[string]string, home string) (*Proxy, error) {
 	p := &Proxy{
 		finder: finder,
-		cells:  map[string]*url.URL{},
+		cells:  map[string]*cell{},
 		home:   home,
 	}
 	for name, address := range cells {
@@ -58,7 +74,7 @@ func New(finder *Finder, cells map[string]string, home string) (*Proxy, error) {
 		if err != nil || at.Host == "" || at.Scheme != "http" && at.Scheme != "https" {
 			return nil, fmt.Errorf("the address of cell %s is no URL: %q", name, address)
 		}
-		p.cells[name] = at
+		p.cells[name] = &cell{at: at, places: make(chan struct{}, perCell)}
 	}
 	if p.cells[home] == nil {
 		return nil, fmt.Errorf("cell %s needs an address", home)
@@ -66,7 +82,6 @@ func New(finder *Finder, cells map[string]string, home string) (*Proxy, error) {
 	p.next = &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 5 * time.Second,
-		MaxConnsPerHost:     perCell,
 		MaxIdleConnsPerHost: 100,
 		IdleConnTimeout:     time.Minute,
 		// The answer goes on as it came.
@@ -98,21 +113,22 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.proxy.Serv
 // RoundTrip sends the request to the cell of its tenant, and once more when that one says that the tenant is in
 // another cell. It did nothing with the request then.
 func (p *Proxy) RoundTrip(r *http.Request) (*http.Response, error) {
-	tenant, cell, err := p.finder.Of(r)
+	tenant, name, err := p.finder.Of(r)
 	if err != nil {
 		return nil, err
 	}
-	if p.cells[cell] == nil {
-		if cell != "" {
-			return nil, fmt.Errorf("cell %s has no address here", cell)
+	if p.cells[name] == nil {
+		if name != "" {
+			return nil, fmt.Errorf("cell %s has no address here", name)
 		}
-		cell = p.home
+		name = p.home
 	}
-	again, err := body(r)
+	again, done, err := p.body(r)
 	if err != nil {
 		return nil, err
 	}
-	response, err := p.send(r, cell)
+	defer done()
+	response, err := p.send(r, name)
 	if err != nil || response.StatusCode != http.StatusMisdirectedRequest {
 		return response, err
 	}
@@ -130,7 +146,7 @@ func (p *Proxy) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	// The same one: the tenant moved a moment ago, and that cell did not hear of it.
-	if other == cell || p.cells[other] == nil {
+	if other == name || p.cells[other] == nil {
 		return nil, errMoving
 	}
 	r.Body = again()
@@ -142,34 +158,79 @@ func (p *Proxy) RoundTrip(r *http.Request) (*http.Response, error) {
 	return response, err
 }
 
-func (p *Proxy) send(r *http.Request, cell string) (*http.Response, error) {
+func (p *Proxy) send(r *http.Request, name string) (*http.Response, error) {
+	to := p.cells[name]
+	select {
+	case to.places <- struct{}{}:
+	default:
+		return nil, fmt.Errorf("cell %s: %w", name, errFull)
+	}
+	leave := sync.OnceFunc(func() { <-to.places })
 	out := r.Clone(r.Context())
-	at := p.cells[cell]
-	out.URL.Scheme, out.URL.Host = at.Scheme, at.Host
+	out.URL.Scheme, out.URL.Host = to.at.Scheme, to.at.Host
 	// The service finds the tenant by the address that the caller used.
 	out.Host = r.Host
 	response, err := p.next.RoundTrip(out)
 	if err != nil {
-		return nil, fmt.Errorf("cell %s: %w", cell, err)
+		leave()
+		return nil, fmt.Errorf("cell %s: %w", name, err)
+	}
+	// It has its place until the caller has the whole answer.
+	if both, ok := response.Body.(io.ReadWriteCloser); ok {
+		response.Body = &upgraded{
+			ReadWriteCloser: both,
+			leave:           leave,
+		} // httputil writes to it, for a WebSocket
+	} else {
+		response.Body = &answer{ReadCloser: response.Body, leave: leave}
 	}
 	return response, nil
 }
 
-// body reads a body that is small enough to be sent twice. The function is nil when it is not.
-func body(r *http.Request) (func() io.ReadCloser, error) {
+type answer struct {
+	io.ReadCloser
+	leave func()
+}
+
+func (a *answer) Close() error {
+	defer a.leave()
+	return a.ReadCloser.Close()
+}
+
+type upgraded struct {
+	io.ReadWriteCloser
+	leave func()
+}
+
+func (u *upgraded) Close() error {
+	defer u.leave()
+	return u.ReadWriteCloser.Close()
+}
+
+// body reads a body that is small enough to be sent twice. The first function opens it again, and is nil when it was not
+// kept. The second one says that nobody needs it any more.
+func (p *Proxy) body(r *http.Request) (open func() io.ReadCloser, done func(), err error) {
+	done = func() {}
 	if r.Body == nil || r.Body == http.NoBody {
-		return func() io.ReadCloser { return http.NoBody }, nil
+		return func() io.ReadCloser { return http.NoBody }, done, nil
 	}
-	if r.ContentLength < 0 || r.ContentLength > replayable {
-		return nil, nil
+	size := r.ContentLength
+	if size < 0 || size > replayable {
+		return nil, done, nil
 	}
+	if p.kept.Add(size) > replayableAll {
+		p.kept.Add(-size)
+		return nil, done, nil
+	}
+	done = func() { p.kept.Add(-size) }
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
-		return nil, err
+		done()
+		return nil, nil, err
 	}
-	open := func() io.ReadCloser { return io.NopCloser(bytes.NewReader(data)) }
+	open = func() io.ReadCloser { return io.NopCloser(bytes.NewReader(data)) }
 	r.Body = open()
-	return open, nil
+	return open, done, nil
 }
 
 func failed(w http.ResponseWriter, r *http.Request, err error) {
