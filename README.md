@@ -15,6 +15,7 @@ vào `tenancy.NewRouter`; sản phẩm không cần tenant (như waap) không d�
 | `registry` | `tenancy.TenantRegistry` đọc bảng trên. Tenant lạ bị từ chối, không rơi về DB dùng chung. Có thêm `List` (`tenancy.TenantLister`: tenant `active` và `suspended`, bỏ `provisioning`/`deleted` vì chưa có hoặc không còn DB), nên `BOOTSTRAP_TENANT_IDS=all` và audit drain của sản phẩm tự duyệt hết tenant |
 | `dsn` | `secrets.Store` trả DSN của DB tenant từ một template của người vận hành. Tên DB suy ra từ id tenant, không lưu |
 | `lifecycle` | phần workspace mà dịch vụ của tenant hỏi tenant-manager: lên lịch/huỷ xoá, tên, hostname (`tenancy.WorkspaceLifecycle`); `Handler` phục vụ qua `/lifecycle/*`, `Client` để sản phẩm cắm vào `app.Options.Lifecycle`; quét tenant quá hạn xoá |
+| `cells` | chia DB tenant ra nhiều server Postgres, mỗi server là một cell: chọn cell cho tenant mới, migrate từng cell, chuyển tenant sang cell khác |
 | `provision` | tạo và xoá DB tenant, chạy migration (platform của metap, rồi của sản phẩm) |
 | `cmd/tenant-manager` | binary quản trị (một service metap, một DB) |
 
@@ -33,6 +34,7 @@ router := tenancy.NewRouter(productPool, tenancy.NewRegistryCache(registry.New(m
 go run ./cmd/tenant-manager migrate up        # bảng của tenant-manager
 go run ./cmd/tenant-manager                   # service
 go run ./cmd/tenant-manager migrate-tenants   # đưa DB của mọi tenant đã có lên migration của bản này
+go run ./cmd/tenant-manager move-tenant <id> <cell>    # chuyển một tenant sang cell khác, xem "Nhiều server"
 ```
 
 DB mới nhận migration lúc được tạo. DB đã có chỉ nhận migration mới (của metap và của sản phẩm) khi chạy
@@ -44,6 +46,7 @@ Biến môi trường, ngoài các biến của metap (`DATABASE_URL`, `JWKS_KEY
 
 - `TENANT_ADMIN_DATABASE_URL`: role được `CREATE`/`DROP DATABASE` trên server chứa DB tenant.
 - `TENANT_DSN_TEMPLATE`: chuỗi kết nối có `{database}`, ví dụ `postgres://app:pw@db/{database}`.
+- `TENANT_CELLS`, `TENANT_NEW_CELLS`: xem "Nhiều server" (không bắt buộc).
 - `TENANT_BASE_DOMAIN`: domain chứa địa chỉ workspace, ví dụ `app.example.com`. Có nó thì signup bắt buộc `address` (3-40 ký tự `a-z0-9-`, không phải từ dành riêng như `www`, `admin`) và workspace `acme` trả lời ở `acme.app.example.com`. Để trống thì signup không đặt hostname.
 - `LIFECYCLE_SECRET`: bí mật dùng chung cho `/lifecycle/*` (để trống thì không phục vụ). `TENANT_PURGE_INTERVAL_SECONDS`: chu kỳ đánh dấu `deleted` cho tenant quá hạn xoá (mặc định 3600, 0 = tắt). `TENANT_DROP_AFTER_SECONDS`: bật xoá DB của tenant đã `deleted` được ít nhất chừng này giây (mặc định 0 = **tắt**).
 - `PRODUCT_NAME`, `PRODUCT_MIGRATIONS_DIR`: migration của sản phẩm mà DB mới của tenant nhận (không bắt buộc).
@@ -52,11 +55,42 @@ Tạo tenant bằng `POST /api/tm.tenants` (trạng thái `provisioning`), rồi
 Action tạo DB `tenant_<id>`, migrate, và chuyển tenant sang `active`. Nếu lỗi giữa chừng, tenant vẫn `provisioning` và
 action chạy lại được.
 
+## Nhiều server (cell)
+
+Không đặt gì thì mọi DB tenant nằm trên một server, là cell `default`. Thêm server `b`:
+
+| Biến | Ý nghĩa |
+|---|---|
+| `TENANT_CELLS=b` | tên các cell khác, 1-20 ký tự `a-z0-9`. Thứ tự này cũng là thứ tự `migrate-tenants` đi; `default` đi cuối nếu không ghi ra |
+| `TENANT_DSN_TEMPLATE_B`, `TENANT_ADMIN_DATABASE_URL_B` | hai chuỗi kết nối của cell `b` |
+| `TENANT_NEW_CELLS=default,b` | cell nhận tenant mới, cell nào ít tenant nhất thì được chọn. Mặc định chỉ `default`, nên cell dành riêng cho một khách không tự nhận ai |
+
+Sản phẩm chỉ cần `TENANT_CELLS` và template của từng cell: `store, err := dsn.FromEnv(nil)`. Đặt cell mới cho sản phẩm
+**trước**, rồi mới cho tenant-manager; nếu không, sản phẩm từ chối tenant ở cell nó chưa biết. Một server hỏng chỉ chặn tenant
+của nó.
+
+`migrate-tenants` xong một cell mới sang cell sau, và dừng ở cell có lỗi. Đặt một cell thử lên đầu `TENANT_CELLS` thì migration
+hỏng không lan ra các cell khác.
+
+**Chuyển một tenant:** `move-tenant <id> b`, cần `pg_dump` và `pg_restore` không cũ hơn server.
+
+1. Tenant trả 503 (`migrating`). Lệnh chờ 35 giây, vì sản phẩm nhớ câu trả lời của registry trong 30 giây.
+2. DB cũ bị khoá ghi và mọi kết nối bị cắt, nên một dịch vụ chưa biết tin cũng không ghi thêm được.
+3. Chép sang cell mới, rồi so số bảng và số dòng.
+4. Dòng tenant trỏ sang cell mới. Sản phẩm biết sau tối đa 30 giây.
+5. DB cũ đổi tên thành `moved_<id>_<giờ>`. Nó vẫn còn dữ liệu của tenant: vòng quét của `TENANT_DROP_AFTER_SECONDS` xoá nó
+   sau chừng đó giây, còn khi không bật thì người vận hành tự xoá.
+
+Lỗi trước bước 4 thì tenant mở lại ở cell cũ như chưa có gì. Tiến trình chết giữa chừng thì tenant vẫn đóng, đến khi chạy lại
+đúng lệnh đó hoặc `move-tenant <id> --cancel`. Tên DB vẫn suy ra từ id; dòng tenant chỉ chọn một trong các server người vận
+hành đã khai báo.
+
 ## Test
 
 ```bash
 go test ./...                      # unit
-go test -tags integration ./...    # cần Postgres, role được CREATE DATABASE (METAP_TEST_DATABASE_URL)
+go test -tags integration ./...    # cần hai server Postgres, role được CREATE DATABASE (METAP_TEST_DATABASE_URL,
+                                   # TEST_SECOND_DATABASE_URL), cùng pg_dump và pg_restore
 ```
 
 metap được ghim bằng `require github.com/metap-org/metap` trong `go.mod` (hiện `v1.0.0`), không cần checkout cạnh repo. Để thử một thay đổi trải qua cả hai repo, dùng `go.work` cục bộ (không commit): `go work init . ../metap` — Go sẽ dùng mã ở `../metap` thay cho bản đã ghim. Nâng phiên bản: `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.

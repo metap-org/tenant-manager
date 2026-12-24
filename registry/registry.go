@@ -15,6 +15,7 @@ import (
 
 	"github.com/metap-org/metap/pkg/tenancy"
 
+	"github.com/metap-org/tenant-manager/dsn"
 	"github.com/metap-org/tenant-manager/entities"
 	"github.com/metap-org/tenant-manager/provision"
 )
@@ -33,33 +34,36 @@ func New(pool *pgxpool.Pool) *Registry { return &Registry{pool: pool} }
 // Get routes a tenant id. A tenant this registry has never heard of is refused (deleted), never
 // served from somewhere else: the Router would otherwise treat "no row" as the shared database.
 func (r *Registry) Get(ctx context.Context, id uuid.UUID) (*tenancy.TenantRouting, error) {
-	var state string
+	var state, cell, movingTo string
 	err := r.pool.QueryRow(
 		ctx,
 		fmt.Sprintf(
-			`SELECT %q FROM %s WHERE id = $1 AND deleted = false`,
+			`SELECT %q, coalesce(%q, ''), coalesce(%q, '') FROM %s WHERE id = $1 AND deleted = false`,
 			entities.FieldState,
+			entities.FieldCell,
+			entities.FieldMovingTo,
 			entities.TableName,
 		),
 		id,
-	).Scan(&state)
+	).Scan(&state, &cell, &movingTo)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &tenancy.TenantRouting{
-			Status:   tenancy.StatusDeleted,
-			Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id)),
-		}, nil
+		state, err = entities.StateDeleted, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	status, err := status(state)
+	status, err := status(state, movingTo)
 	if err != nil {
 		return nil, err
 	}
 	return &tenancy.TenantRouting{
 		Status:   status,
-		Strategy: tenancy.DedicatedDbStrategy(provision.DatabaseName(id)),
+		Strategy: strategy(cell, id),
 	}, nil
+}
+
+func strategy(cell string, id uuid.UUID) tenancy.TenantStrategy {
+	return tenancy.DedicatedDbStrategy(dsn.Ref(cell, provision.DatabaseName(id)))
 }
 
 // List implements tenancy.TenantLister: the tenants whose own database exists and may hold work —
@@ -69,8 +73,11 @@ func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 	rows, err := r.pool.Query(
 		ctx,
 		fmt.Sprintf(
-			`SELECT id, %q, created_at FROM %s WHERE deleted = false AND %q IN ($1, $2) ORDER BY created_at, id`,
+			`SELECT id, %q, created_at, coalesce(%q, ''), coalesce(%q, '') FROM %s
+			 WHERE deleted = false AND %q IN ($1, $2) ORDER BY created_at, id`,
 			entities.FieldState,
+			entities.FieldCell,
+			entities.FieldMovingTo,
 			entities.TableName,
 			entities.FieldState,
 		),
@@ -87,11 +94,13 @@ func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 			id      uuid.UUID
 			state   string
 			created time.Time
+			cell    string
+			moving  string
 		)
-		if err := rows.Scan(&id, &state, &created); err != nil {
+		if err := rows.Scan(&id, &state, &created, &cell, &moving); err != nil {
 			return nil, err
 		}
-		st, err := status(state)
+		st, err := status(state, moving)
 		if err != nil {
 			return nil, err
 		}
@@ -99,13 +108,17 @@ func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 			ID:        id,
 			Status:    st,
 			CreatedAt: created,
-			Strategy:  tenancy.DedicatedDbStrategy(provision.DatabaseName(id)),
+			Strategy:  strategy(cell, id),
 		})
 	}
 	return out, rows.Err()
 }
 
-func status(state string) (tenancy.TenantStatus, error) {
+// status of a tenant. While its database moves only an active one would be served, so only that one differs.
+func status(state, movingTo string) (tenancy.TenantStatus, error) {
+	if state == entities.StateActive && movingTo != "" {
+		return tenancy.StatusMigrating, nil
+	}
 	switch state {
 	case entities.StateProvisioning:
 		return tenancy.StatusProvisioning, nil

@@ -22,6 +22,10 @@ const (
 	// tenant is suspended from the request until the retention runs out, then deleted (lifecycle).
 	FieldDeletionRequestedAt = "deletionRequestedAt"
 	FieldDeletionEffectiveAt = "deletionEffectiveAt"
+	// FieldCell is the cell (package cells) whose server has the tenant's database. Empty is the default one.
+	FieldCell = "cell"
+	// FieldMovingTo is set while the database moves to that cell. Nobody is served in that time.
+	FieldMovingTo = "movingTo"
 )
 
 // RolePlatformAdmin is the role of the people who run the platform. They are accounts of tenant-manager's
@@ -43,7 +47,7 @@ const (
 )
 
 // The states of a tenant. A tenant's database is always named from its id (see provision.DatabaseName), so
-// nothing stored here can point a tenant at another tenant's database.
+// nothing stored here can point a tenant at another tenant's database: FieldCell only says on which server.
 const (
 	StateProvisioning = "provisioning"
 	StateActive       = "active"
@@ -73,6 +77,10 @@ func TenantEntity() metadata.EntityDefinition {
 		metadata.KindDatetime,
 	)
 	effective.System = metadata.Ptr(true)
+	cell := metadata.NewField(FieldCell, "Cell", metadata.KindString).Index()
+	cell.System = metadata.Ptr(true)
+	movingTo := metadata.NewField(FieldMovingTo, "Moving to cell", metadata.KindString)
+	movingTo.System = metadata.Ptr(true)
 	return metadata.EntityDefinition{
 		Name:      Tenants,
 		Label:     "Tenant",
@@ -85,11 +93,13 @@ func TenantEntity() metadata.EntityDefinition {
 				Index(),
 			requested,
 			effective,
+			cell,
+			movingTo,
 		},
 		ListViews: []metadata.EntityListView{{
 			Name: "default", Label: "Default",
-			Fields:      []string{FieldName, FieldHostname, FieldState},
-			Filters:     []string{FieldState},
+			Fields:      []string{FieldName, FieldHostname, FieldState, FieldCell},
+			Filters:     []string{FieldState, FieldCell},
 			DefaultSort: metadata.Ptr(FieldName),
 			MaxLimit:    100,
 		}},

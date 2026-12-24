@@ -21,6 +21,8 @@ It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`).
   served from the shared database.
 - `dsn/` a `secrets.Store` resolving a tenant database's DSN from one operator template; the database name is
   derived from the tenant id (`provision.DatabaseName`) and nothing stored can change it.
+- `cells/` one `provision.Provisioner` for each server with tenant databases: places new tenants, migrates cell by cell,
+  moves a tenant (`move-tenant`). `tm.tenants.cell` says where a tenant is, empty is `default`.
 - `provision/` creates and drops a tenant database, migrates it (metap platform migrations, then a product's).
 - `actions.go` the provision action. `cmd/tenant-manager` the binary. `migrations/` this service's own tables
   (`go run ./cmd/tenant-manager migrate generate <name>`).
@@ -30,6 +32,8 @@ It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`).
 - A database is dropped only by `Provisioner.Drop`: called explicitly, or by the deleted-tenant sweep
   (`lifecycle.Service.DropExpired`), which is off unless `TENANT_DROP_AFTER_SECONDS` > 0 and touches only a tenant
   row in state `deleted` for at least that long, never a database with no row.
+- `cells.Move` never drops the database that counts: the old one is renamed to `moved_*`, and only the sweep above or an
+  operator drops it. It must stay safe for a service that has not heard of the move.
 - Never store a tenant's DSN or credential per tenant; the template is the one operator secret.
 - Tests: unit by default; anything touching Postgres carries `//go:build integration` and uses metap's
   `pkg/testkit` (`METAP_TEST_DATABASE_URL`, a role that may CREATE DATABASE). `go test -tags integration ./...`.
