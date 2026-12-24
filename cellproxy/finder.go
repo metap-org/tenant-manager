@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	// remembered is how long an answer counts.
+	// remembered is how long an answer counts before somebody asks again.
 	remembered = 30 * time.Second
-	// kept is how long the last answer stands in while the list of tenants is away.
+	// kept is how long an older answer is still used, while a new one comes or the list of tenants is away. A cell
+	// says when it is wrong.
 	kept = time.Hour
 	// pause is how long nobody asks again after a failure.
 	pause = 5 * time.Second
@@ -88,15 +89,16 @@ func (f *Finder) Of(r *http.Request) (uuid.UUID, string, error) {
 }
 
 func (f *Finder) cell(ctx context.Context, tenant uuid.UUID) (string, error) {
-	return f.cells.get(ctx, tenant.String(), func(ctx context.Context) (string, error) {
-		return f.directory.Cell(ctx, tenant)
-	})
+	return f.cells.get(ctx, tenant.String(), f.listed(tenant))
+}
+
+func (f *Finder) listed(tenant uuid.UUID) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) { return f.directory.Cell(ctx, tenant) }
 }
 
 // again asks although an answer is there, because a cell said that it is wrong.
 func (f *Finder) again(ctx context.Context, tenant uuid.UUID) (string, error) {
-	f.cells.forget(tenant.String())
-	return f.cell(ctx, tenant)
+	return f.cells.fresh(ctx, tenant.String(), f.listed(tenant))
 }
 
 // claimed is the tenant that the token of a request names. Nobody checked the token: whoever makes one up is sent
@@ -129,7 +131,7 @@ func claimed(r *http.Request) uuid.UUID {
 }
 
 // memory remembers answers. The zero value works.
-type memory[V any] struct {
+type memory[V comparable] struct {
 	mutex  sync.Mutex
 	known  map[string]known[V]
 	asking singleflight.Group
@@ -137,33 +139,65 @@ type memory[V any] struct {
 
 type known[V any] struct {
 	value V
-	// next is when to ask again, and end is until when the answer may stand in for one.
+	// next is when to ask again, and end is until when the answer may be used.
 	next, end time.Time
 }
 
+// get is the answer. Only the first question about a key waits: later there is an answer, and a new one comes on the
+// side. So a list that hangs stops nobody who was here before. That something does not exist is worth a new question.
 func (m *memory[V]) get(
 	ctx context.Context,
 	key string,
 	ask func(context.Context) (V, error),
 ) (V, error) {
+	var none V
 	have, ok := m.read(key)
-	if ok && time.Now().Before(have.next) {
+	now := time.Now()
+	if ok && now.Before(have.next) {
 		return have.value, nil
 	}
-	got := m.asking.DoChan(key, func() (any, error) {
+	if ok && have.value != none && now.Before(have.end) {
+		m.question(ctx, key, ask)
+		return have.value, nil
+	}
+	return m.fresh(ctx, key, ask)
+}
+
+// fresh waits for a new answer. The one before stands in when there is none.
+func (m *memory[V]) fresh(
+	ctx context.Context,
+	key string,
+	ask func(context.Context) (V, error),
+) (V, error) {
+	var none V
+	select {
+	case <-ctx.Done():
+		return none, ctx.Err()
+	case result := <-m.question(ctx, key, ask):
+		if result.Err != nil {
+			return none, result.Err
+		}
+		return result.Val.(V), nil
+	}
+}
+
+// question asks, once for all who want to know the same at a time.
+func (m *memory[V]) question(
+	ctx context.Context,
+	key string,
+	ask func(context.Context) (V, error),
+) <-chan singleflight.Result {
+	return m.asking.DoChan(key, func() (any, error) {
 		// It is for all who wait, also when the first one leaves.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 		defer cancel()
 		value, err := ask(ctx)
 		now := time.Now()
 		if err == nil {
-			m.write(key, known[V]{
-				value: value,
-				next:  now.Add(remembered),
-				end:   now.Add(kept),
-			})
+			m.write(key, known[V]{value: value, next: now.Add(remembered), end: now.Add(kept)})
 			return value, nil
 		}
+		have, ok := m.read(key)
 		if !ok || !now.Before(have.end) {
 			return value, err
 		}
@@ -173,16 +207,6 @@ func (m *memory[V]) get(
 		m.write(key, have)
 		return have.value, nil
 	})
-	var none V
-	select {
-	case <-ctx.Done():
-		return none, ctx.Err()
-	case result := <-got:
-		if result.Err != nil {
-			return none, result.Err
-		}
-		return result.Val.(V), nil
-	}
 }
 
 func (m *memory[V]) read(key string) (known[V], bool) {
@@ -195,18 +219,15 @@ func (m *memory[V]) read(key string) (known[V], bool) {
 func (m *memory[V]) write(key string, value known[V]) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
-	if m.known == nil || len(m.known) >= most {
+	if m.known == nil {
 		m.known = map[string]known[V]{}
 	}
-	m.known[key] = value
-}
-
-// forget makes the next get ask. The answer can still stand in when that fails.
-func (m *memory[V]) forget(key string) {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-	if have, ok := m.known[key]; ok {
-		have.next = time.Time{}
-		m.known[key] = have
+	if _, ok := m.known[key]; !ok && len(m.known) >= most {
+		// Any one goes. Whoever makes up addresses mostly pushes out the own ones.
+		for old := range m.known {
+			delete(m.known, old)
+			break
+		}
 	}
+	m.known[key] = value
 }
