@@ -24,6 +24,7 @@ import (
 
 	"github.com/metap-org/tenant-manager/entities"
 	"github.com/metap-org/tenant-manager/migrations"
+	"github.com/metap-org/tenant-manager/registry"
 )
 
 const lifecycleSecret = "boot-test-secret"
@@ -168,4 +169,34 @@ func TestTheBootedServiceServesNoLifecycleWithoutASecret(t *testing.T) {
 		"an empty LIFECYCLE_SECRET serves nothing",
 	)
 	assert.Equal(t, http.StatusNotFound, call(t, http.MethodGet, one, "", ""))
+}
+
+func TestLimitTenant(t *testing.T) {
+	_, pool := bootTenantManager(t, "")
+	id := uuid.New()
+	_, err := pool.Exec(t.Context(),
+		`INSERT INTO tm.tm_tenants (id, name, state) VALUES ($1, 'acme', 'active')`, id)
+	require.NoError(t, err)
+	run := func(args ...string) (string, error) {
+		var out strings.Builder
+		err := limitTenant(t.Context(), registry.New(pool), append([]string{id.String()}, args...), &out)
+		return out.String(), err
+	}
+	for _, step := range []struct{ arg, says string }{
+		{"stores=100", "stores=100\n"},
+		{"requestsPerSecond=20", "requestsPerSecond=20\nstores=100\n"},
+		{"stores=", "requestsPerSecond=20\n"},
+		{"requestsPerSecond=", "no limits of its own\n"},
+	} {
+		says, err := run(step.arg)
+		require.NoError(t, err)
+		assert.Equal(t, step.says, says)
+		says, err = run()
+		require.NoError(t, err)
+		assert.Equal(t, step.says, says)
+	}
+	for _, wrong := range []string{"stores", "stores=many", "stores=-1", "=1"} {
+		_, err := run(wrong)
+		require.Error(t, err, wrong)
+	}
 }

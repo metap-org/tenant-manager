@@ -34,6 +34,7 @@ router := tenancy.NewRouter(productPool, tenancy.NewRegistryCache(registry.New(m
 go run ./cmd/tenant-manager migrate up        # bảng của tenant-manager
 go run ./cmd/tenant-manager                   # service
 go run ./cmd/tenant-manager migrate-tenants   # đưa DB của mọi tenant đã có lên migration của bản này
+go run ./cmd/tenant-manager limit-tenant <id>          # xem hoặc đổi giới hạn của một tenant
 go run ./cmd/tenant-manager move-tenant <id> <cell>    # chuyển một tenant sang cell khác, xem "Nhiều server"
 ```
 
@@ -91,6 +92,20 @@ hỏng không lan ra các cell khác.
 Lỗi trước bước 4 thì tenant mở lại ở cell cũ như chưa có gì. Tiến trình chết giữa chừng thì tenant vẫn đóng, đến khi chạy lại
 đúng lệnh đó hoặc `move-tenant <id> --cancel`. Tên DB vẫn suy ra từ id; dòng tenant chỉ chọn một trong các server người vận
 hành đã khai báo.
+
+## Giới hạn riêng cho một tenant
+
+Sản phẩm đặt mức chung cho mọi tenant. Khách nào cần mức khác thì ghi ở đây, trong `tm.tenants.limits`:
+
+```bash
+tenant-manager limit-tenant <id>                              # xem
+tenant-manager limit-tenant <id> requestsPerSecond=200 stores=100
+tenant-manager limit-tenant <id> stores=                      # về mức chung
+```
+
+0 là không giới hạn. Sản phẩm biết sau tối đa 30 giây. metap đọc `requestsPerSecond` (cần bản metap có `tenancy.TenantLimits`);
+các tên khác do sản phẩm quy định, nên tên viết sai không báo lỗi mà chỉ không có tác dụng. Chỉ lệnh này đổi được: API không ghi
+được trường `limits`, và role của sản phẩm chỉ được đọc nó.
 
 ## Test
 

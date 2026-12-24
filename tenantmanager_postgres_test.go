@@ -219,3 +219,35 @@ func TestTheRegistryListsOnlyTenantsThatHaveADatabaseToVisit(t *testing.T) {
 		got,
 	)
 }
+
+func TestATenantHasLimitsOfItsOwn(t *testing.T) {
+	w := newWorld(t)
+	id := w.addTenant(t, entities.StateActive)
+	tenants := registry.New(w.pool)
+	number := func(n int64) *int64 { return &n }
+	limits, err := tenants.Limits(t.Context(), id)
+	require.NoError(t, err)
+	assert.Empty(t, limits)
+
+	_, err = tenants.SetLimits(t.Context(), id, map[string]*int64{"stores": number(100), "pictureGB": number(0)})
+	require.NoError(t, err)
+	after, err := tenants.SetLimits(t.Context(), id, map[string]*int64{"stores": nil, "requestsPerSecond": number(9)})
+	require.NoError(t, err)
+	limits, err = tenants.Limits(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{"pictureGB": 0, "requestsPerSecond": 9}, limits)
+	assert.Equal(t, limits, after)
+
+	for name, change := range map[string]map[string]*int64{
+		"a negative number": {"stores": number(-1)},
+		"a strange name":    {"stores; drop": number(1)},
+	} {
+		_, err = tenants.SetLimits(t.Context(), id, change)
+		require.Error(t, err, name)
+	}
+	_, err = tenants.SetLimits(t.Context(), uuid.New(), map[string]*int64{"stores": number(1)})
+	require.ErrorIs(t, err, registry.ErrNoTenant)
+	gone := w.addTenant(t, entities.StateDeleted)
+	_, err = tenants.SetLimits(t.Context(), gone, map[string]*int64{"stores": number(1)})
+	require.ErrorIs(t, err, registry.ErrNoTenant)
+}

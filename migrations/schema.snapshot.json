@@ -389,6 +389,14 @@
             "Backfilled": false
           }
         },
+        "limits": {
+          "SQLType": "jsonb",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
+          }
+        },
         "movingTo": {
           "SQLType": "text",
           "Nullable": true,
