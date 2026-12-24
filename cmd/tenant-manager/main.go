@@ -11,6 +11,8 @@
 //
 //	TENANT_ADMIN_DATABASE_URL  a role that may CREATE and DROP DATABASE on the tenant server
 //	TENANT_DSN_TEMPLATE        connection string with {database}, e.g. postgres://app:pw@db/{database}
+//	TENANT_APP_ROLE            the role with which the product connects, when it is not the one of TENANT_DSN_TEMPLATE. It gets
+//	                           the right to read and write rows, and may change no table (optional)
 //	TENANT_CELLS               more servers, such as "canary,b" (optional). Each has the two settings above with its
 //	                           name at the end: TENANT_DSN_TEMPLATE_B. Those without a name are the cell "default"
 //	TENANT_NEW_CELLS           the cells for new tenants; the one with the fewest gets it (default: default)
@@ -129,6 +131,11 @@ func command(name string, args []string) error {
 	defer all.Close()
 	if name == "move-tenant" {
 		return moveTenant(ctx, all, args, os.Stdout)
+	}
+	if role := os.Getenv("TENANT_APP_ROLE"); role != "" {
+		if err := registry.Grant(ctx, pool, role); err != nil {
+			return err
+		}
 	}
 	return migrateTenants(ctx, all, os.Stdout)
 }

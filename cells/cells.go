@@ -77,7 +77,9 @@ func FromEnv(
 			out.Close()
 			return nil, fmt.Errorf("the admin connection of cell %s: %w", name, err)
 		}
-		out.All = append(out.All, New(name, slices.Contains(open, name), admin, store, migrate))
+		cell := New(name, slices.Contains(open, name), admin, store, migrate)
+		cell.AppRole = os.Getenv("TENANT_APP_ROLE")
+		out.All = append(out.All, cell)
 	}
 	return out, nil
 }

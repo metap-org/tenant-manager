@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -81,6 +82,12 @@ func connect(ctx context.Context, address string) (*pgx.Conn, error) {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	return newWorldOf(t, testkit.NewEmptyDatabaseURL(t), second(t))
+}
+
+// newWorldOf has the cells default and b on these servers, with the users in the addresses.
+func newWorldOf(t *testing.T, first, other string) *world {
+	t.Helper()
 	ctx := t.Context()
 	pool := testkit.NewPostgres(t)
 	_, err := dbmigrate.Product{
@@ -88,17 +95,16 @@ func newWorld(t *testing.T) *world {
 		FS:   migrations.FS,
 	}.Up(ctx, pool)
 	require.NoError(t, err)
-	first := testkit.NewEmptyDatabaseURL(t)
 	store, err := dsn.NewCellStore(map[string]string{
 		dsn.DefaultCell: template(t, first),
-		"b":             template(t, second(t)),
+		"b":             template(t, other),
 	}, nil)
 	require.NoError(t, err)
 	w := &world{
 		Cells: &cells.Cells{Pool: pool},
 		store: store,
 	}
-	for name, address := range map[string]string{dsn.DefaultCell: first, "b": second(t)} {
+	for name, address := range map[string]string{dsn.DefaultCell: first, "b": other} {
 		admin, err := pgxpool.New(ctx, address)
 		require.NoError(t, err)
 		w.All = append(w.All, cells.New(name, true, admin, store, some))
@@ -411,4 +417,117 @@ func TestFromEnv(t *testing.T) {
 	t.Setenv("TENANT_NEW_CELLS", "c")
 	_, err = open()
 	require.ErrorContains(t, err, `"c"`)
+}
+
+const owner, product = "tm_test_owner", "tm_test_product"
+
+// as is address with another user.
+func as(t *testing.T, address, role string) string {
+	t.Helper()
+	u, err := url.Parse(address)
+	require.NoError(t, err)
+	u.User = url.UserPassword(role, role)
+	return u.String()
+}
+
+// roles makes the two roles of a product that is not the owner of its tables. Neither is a superuser.
+func roles(t *testing.T, address string) {
+	t.Helper()
+	conn, err := connect(t.Context(), address)
+	require.NoError(t, err)
+	defer conn.Close(context.Background()) //nolint:errcheck
+	_, err = conn.Exec(t.Context(), fmt.Sprintf(`
+		DO $$ BEGIN
+			CREATE ROLE %[1]s LOGIN CREATEDB PASSWORD '%[1]s';
+			CREATE ROLE %[2]s LOGIN PASSWORD '%[2]s';
+		EXCEPTION WHEN duplicate_object THEN NULL;
+		END $$;
+		GRANT %[2]s TO %[1]s`, owner, product))
+	require.NoError(t, err)
+}
+
+func TestTheProductUsesRowsAndNothingElse(t *testing.T) {
+	first, other := testkit.NewEmptyDatabaseURL(t), second(t)
+	roles(t, first)
+	roles(t, other)
+	w := newWorldOf(t, as(t, first, owner), as(t, other, owner))
+	for i := range w.All {
+		w.All[i].AppRole = product
+	}
+	id := w.add(t)
+	use := func(cell string) *pgx.Conn {
+		address, err := w.store.For(dsn.Ref(cell, provision.DatabaseName(id)))
+		require.NoError(t, err)
+		conn, err := connect(t.Context(), as(t, address, product))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+		return conn
+	}
+	refused := func(conn interface {
+		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	}, sql string) {
+		t.Helper()
+		_, err := conn.Exec(t.Context(), sql)
+		var said *pgconn.PgError
+		require.ErrorAs(t, err, &said, sql)
+		require.Equal(t, "42501", said.Code, sql)
+	}
+	try := func(cell string) {
+		conn := use(cell)
+		for _, sql := range []string{
+			`INSERT INTO pod.orders (note) VALUES ('new')`,
+			`UPDATE pod.orders SET note = 'other' WHERE note = 'new'`,
+			`DELETE FROM pod.orders WHERE note = 'other'`,
+			`SELECT * FROM pod.history`,
+		} {
+			_, err := conn.Exec(t.Context(), sql)
+			require.NoError(t, err, sql)
+		}
+		for _, sql := range []string{
+			`DROP TABLE pod.orders CASCADE`,
+			`ALTER TABLE pod.orders ADD COLUMN x int`,
+			`TRUNCATE pod.orders CASCADE`,
+			`CREATE TABLE pod.mine (id int)`,
+			`CREATE DATABASE mine`,
+			`SELECT rolpassword FROM pg_authid`,
+		} {
+			refused(conn, sql)
+		}
+	}
+	try(dsn.DefaultCell)
+	require.NoError(
+		t,
+		w.UpgradeAll(t.Context(), 1, func(string, uuid.UUID, error) {}),
+		"again is no error",
+	)
+	require.NoError(t, w.Move(t.Context(), id, "b", quiet), "although the product is connected")
+	try("b")
+	require.NoError(t, w.Drop(t.Context(), id), "although the product is connected")
+
+	require.NoError(t, registry.Grant(t.Context(), w.Pool, product))
+	tx, err := w.Pool.Begin(t.Context())
+	require.NoError(t, err)
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	_, err = tx.Exec(t.Context(), `SET LOCAL ROLE `+product)
+	require.NoError(t, err)
+	_, err = tx.Exec(t.Context(), `SELECT * FROM tm.tm_tenants`)
+	require.NoError(t, err)
+	for _, sql := range []string{
+		`UPDATE tm.tm_tenants SET hostname = 'other.example.com'`,
+		`INSERT INTO tm.tm_tenants (name) VALUES ('x')`,
+		`DELETE FROM tm.tm_tenants`,
+		`SELECT * FROM tm.tm_signups`,
+		`SELECT * FROM meta_users`,
+	} {
+		inner, err := tx.Begin(t.Context())
+		require.NoError(t, err)
+		refused(inner, sql)
+		require.NoError(t, inner.Rollback(t.Context()))
+	}
+	_, err = tx.Exec(
+		t.Context(),
+		`UPDATE tm.tm_tenants SET state = 'suspended', "deletionRequestedAt" = now(),
+		"deletionEffectiveAt" = now(), updated_at = now(), version = version + 1`,
+	)
+	require.NoError(t, err)
 }
