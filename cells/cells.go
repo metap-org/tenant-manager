@@ -37,6 +37,9 @@ type Cells struct {
 	// Wait is how long Move lets the services of the product find out that a tenant is not served. They
 	// remember an answer of the registry for 30 seconds.
 	Wait time.Duration
+	// JobsDatabase is the database of the product in each cell, when each cell has its own with a job queue of
+	// metap. Move then takes the jobs of the tenant along. "" when the cells share one queue.
+	JobsDatabase string
 }
 
 // FromEnv connects to the server of each cell of TENANT_CELLS. TENANT_NEW_CELLS names those that get new
@@ -64,6 +67,8 @@ func FromEnv(
 	out := &Cells{
 		Pool: pool,
 		Wait: 35 * time.Second,
+
+		JobsDatabase: os.Getenv("TENANT_JOBS_DATABASE"),
 	}
 	for _, name := range names {
 		url, err := dsn.EnvOf("TENANT_ADMIN_DATABASE_URL", name)

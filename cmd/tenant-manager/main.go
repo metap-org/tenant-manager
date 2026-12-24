@@ -18,6 +18,8 @@
 //	TENANT_CELLS               more servers, such as "canary,b" (optional). Each has the two settings above with its
 //	                           name at the end: TENANT_DSN_TEMPLATE_B. Those without a name are the cell "default"
 //	TENANT_NEW_CELLS           the cells for new tenants; the one with the fewest gets it (default: default)
+//	TENANT_JOBS_DATABASE       the database of the product in each cell, when each cell has its own: move-tenant takes the
+//	                           waiting jobs of the tenant along (optional)
 //	PRODUCT_NAME               the product whose migrations a new tenant database gets (optional)
 //	PRODUCT_MIGRATIONS_DIR     that product's migration directory (optional)
 //	TENANT_BASE_DOMAIN         domain the workspaces' addresses are under, e.g. app.example.com; signup then asks for an address (optional)

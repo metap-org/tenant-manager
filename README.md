@@ -93,6 +93,19 @@ Lỗi trước bước 4 thì tenant mở lại ở cell cũ như chưa có gì.
 đúng lệnh đó hoặc `move-tenant <id> --cancel`. Tên DB vẫn suy ra từ id; dòng tenant chỉ chọn một trong các server người vận
 hành đã khai báo.
 
+### Mỗi cell có tiến trình riêng
+
+Mặc định mọi pod của sản phẩm phục vụ mọi tenant ở mọi cell. Khi có rất nhiều tenant thì mỗi cell nên có pod, worker, hàng đợi riêng:
+
+| Phần | Việc của nó |
+|---|---|
+| `registry.New(pool).InCell("b")` | `List` chỉ trả tenant của cell `b`, `Get` từ chối tenant khác bằng `ErrElsewhere`. metap có `tenancy.PartialRegistry` thì trả 421 cho các tenant đó |
+| `dsn.NewOneCellStore("b", template, nil)` | chỉ biết server của cell `b` |
+| `cellproxy` | proxy đứng trước: tìm tenant theo phiên đăng nhập, `X-Tenant-ID` rồi `Host`, nhớ cell của nó 30 giây và chuyển request tới đó. Cell trả 421 thì hỏi lại và gửi lại một lần. Danh sách tenant không đọc được thì dùng câu trả lời cũ tới một giờ |
+| `TENANT_JOBS_DATABASE=<db>` | tên DB riêng của sản phẩm trong mỗi cell, nếu có hàng đợi của metap. `move-tenant` mang theo những việc chưa xong. Cần khi mỗi cell có hàng đợi riêng, không đặt khi dùng chung |
+
+`cellproxy` không kiểm tra quyền gì, và chỉ dùng token để chọn cell: cell vẫn tự kiểm tra như khi không có proxy. Tenant vừa chuyển cell có thể nhận 503 tới 30 giây, vì cell mới còn nhớ câu trả lời cũ.
+
 ## Giới hạn riêng cho một tenant
 
 Sản phẩm đặt mức chung cho mọi tenant. Khách nào cần mức khác thì ghi ở đây, trong `tm.tenants.limits`:
