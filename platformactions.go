@@ -16,6 +16,7 @@ import (
 	"github.com/metap-org/metap/pkg/kit/errcode"
 	"github.com/metap-org/metap/pkg/kit/standard"
 	"github.com/metap-org/metap/pkg/query"
+	"github.com/metap-org/metap/pkg/tenancy"
 
 	"github.com/metap-org/tenant-manager/entities"
 	"github.com/metap-org/tenant-manager/platform"
@@ -60,11 +61,13 @@ func (n Notifier) send(ctx context.Context, to []string, msg mail.OwnerRecoveryN
 }
 
 // PlatformActions are the actions of a tenant that a platform admin runs inside the tenant's database.
-// Each refuses a tenant that is not active.
+// Each refuses a tenant that is not active, but for CancelDeletion, which is for one that waits to be deleted.
 type PlatformActions struct {
 	Ops       PlatformOps
 	Directory Directory
 	Notify    Notifier
+	// Lifecycle is tenant-manager's own (lifecycle.Service).
+	Lifecycle tenancy.WorkspaceLifecycle
 	Now       func() time.Time
 }
 
@@ -263,9 +266,36 @@ func (p PlatformActions) CancelOwnerRecovery() action.Action {
 	)
 }
 
-// Register registers the four platform actions.
+// CancelDeletionResult is what cancelDeletion answers.
+type CancelDeletionResult struct {
+	State string `json:"state"`
+}
+
+// CancelDeletion is tm.tenants.cancelDeletion.
+func (p PlatformActions) CancelDeletion() action.Action {
+	return action.OnRecord(
+		entities.Tenants,
+		entities.ActionCancelDeletion,
+		func(ctx context.Context, a *action.Ctx, _ tenantState, _ action.None) (CancelDeletionResult, error) {
+			err := p.Lifecycle.CancelDeletion(ctx, a.ID, time.Now())
+			if errors.Is(err, tenancy.ErrWrongState) {
+				return CancelDeletionResult{}, action.Conflict(
+					errcode.InvalidTransition,
+					"no deletion of the tenant can be cancelled",
+				)
+			}
+			if err != nil {
+				return CancelDeletionResult{}, err
+			}
+			a.Audit("cancelDeletion", a.ID, nil)
+			return CancelDeletionResult{State: entities.StateActive}, nil
+		},
+	)
+}
+
+// Register registers the platform actions.
 func (p PlatformActions) Register(reg *action.Registry, deps action.Deps) error {
-	for _, act := range []action.Action{p.StartSupportSession(), p.RequestOwnerRecovery(), p.CompleteOwnerRecovery(), p.CancelOwnerRecovery()} {
+	for _, act := range []action.Action{p.StartSupportSession(), p.RequestOwnerRecovery(), p.CompleteOwnerRecovery(), p.CancelOwnerRecovery(), p.CancelDeletion()} {
 		if err := act.Register(reg, deps); err != nil {
 			return err
 		}

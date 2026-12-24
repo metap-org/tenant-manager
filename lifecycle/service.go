@@ -38,6 +38,14 @@ type Retired interface {
 	DropRetired(ctx context.Context, before time.Time) ([]string, error)
 }
 
+// Files is the storage of a product. The storage.TenantRemover of metap is one.
+type Files interface {
+	// StoredTenants lists the tenants that have files.
+	StoredTenants(ctx context.Context) ([]uuid.UUID, error)
+	// DeleteTenant removes all files of a tenant and returns how many there were.
+	DeleteTenant(ctx context.Context, tenant uuid.UUID) (int, error)
+}
+
 // Service works on tenant-manager's own database.
 type Service struct {
 	Pool *pgxpool.Pool
@@ -177,6 +185,71 @@ func (s *Service) DropExpired(
 		dropped = append(dropped, id)
 	}
 	return dropped, nil
+}
+
+// RemoveExpiredFiles removes the files of every tenant that is deleted and has been for at least grace, by the
+// rule of DropExpired: a tenant without a row, or in any other state, is never touched. Files are in the storage
+// of the product, which this service does not know, so the product calls it. It returns the tenants that had
+// objects. A tenant that fails does not stop the others, and comes again with the next sweep.
+func (s *Service) RemoveExpiredFiles(
+	ctx context.Context,
+	files Files,
+	now time.Time,
+	grace time.Duration,
+) ([]uuid.UUID, error) {
+	stored, err := files.StoredTenants(ctx)
+	if err != nil || len(stored) == 0 {
+		return nil, err
+	}
+	rows, err := s.Pool.Query(ctx, fmt.Sprintf(
+		`SELECT id FROM %s WHERE id = ANY($1) AND %q = $2 AND updated_at <= $3 ORDER BY id`,
+		s.table(), entities.FieldState), stored, entities.StateDeleted, now.Add(-grace))
+	if err != nil {
+		return nil, err
+	}
+	expired, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	var (
+		removed []uuid.UUID
+		failed  []error
+	)
+	for _, id := range expired {
+		objects, err := files.DeleteTenant(ctx, id)
+		if err != nil {
+			failed = append(failed, fmt.Errorf("tenant %s: %w", id, err))
+		}
+		if objects > 0 {
+			removed = append(removed, id)
+		}
+	}
+	return removed, errors.Join(failed...)
+}
+
+// RunRemoveFiles does RemoveExpiredFiles once at start and then every interval until ctx ends. Several processes
+// may do it at once.
+func (s *Service) RunRemoveFiles(
+	ctx context.Context,
+	files Files,
+	grace, interval time.Duration,
+) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		removed, err := s.RemoveExpiredFiles(ctx, files, time.Now(), grace)
+		if err != nil && ctx.Err() == nil {
+			slog.Error("removing the files of deleted tenants failed", standard.LogError, err)
+		}
+		for _, id := range removed {
+			slog.Info("files of a deleted tenant removed", "tenant_id", id)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // RunPurge sweeps once at start and then every interval until ctx ends.
