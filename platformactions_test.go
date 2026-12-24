@@ -211,7 +211,9 @@ func TestADeletionThatWaitsCanBeCancelled(t *testing.T) {
 			actiontest.Call(entities.Tenants, entities.ActionCancelDeletion, id, nil,
 				actiontest.Caller(entities.RolePlatformAdmin)),
 			func(r *actiontest.Records) {
-				r.Store(entities.Tenants, id, map[string]any{"name": "acme", "state": entities.StateSuspended})
+				r.Store(entities.Tenants, id, map[string]any{
+					"name": "acme", "state": entities.StateSuspended,
+				})
 			},
 		)
 	}
