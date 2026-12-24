@@ -45,6 +45,13 @@ thúc với mã 1. `MIGRATE_TENANTS_PARALLEL`: số DB làm cùng lúc (mặc đ
 Biến môi trường, ngoài các biến của metap (`DATABASE_URL`, `JWKS_KEYS_DIR`, ...):
 
 - `TENANT_ADMIN_DATABASE_URL`: role được `CREATE`/`DROP DATABASE` trên server chứa DB tenant.
+- `TENANT_APP_ROLE` (tuỳ chọn): role mà sản phẩm dùng để kết nối, khi nó khác role trong `TENANT_DSN_TEMPLATE`. Sau mỗi lần migrate, tenant-manager cho role này đọc/ghi dòng dữ liệu trong DB của tenant, không cho sửa bảng. `migrate-tenants` còn cho nó đọc bảng tenant và đặt/huỷ lịch xoá, để `registry` và `lifecycle.Service` của sản phẩm chạy được mà không thấy tài khoản hay signup. Trên **mỗi** server cần hai role có sẵn, không cần superuser:
+
+  ```sql
+  CREATE ROLE owner LOGIN CREATEDB PASSWORD '…';  -- tenant-manager: DATABASE_URL, TENANT_ADMIN_DATABASE_URL, TENANT_DSN_TEMPLATE
+  CREATE ROLE app LOGIN PASSWORD '…';             -- sản phẩm, TENANT_APP_ROLE=app
+  GRANT app TO owner;                             -- để đóng kết nối của sản phẩm khi xoá hoặc chuyển DB
+  ```
 - `TENANT_DSN_TEMPLATE`: chuỗi kết nối có `{database}`, ví dụ `postgres://app:pw@db/{database}`.
 - `TENANT_CELLS`, `TENANT_NEW_CELLS`: xem "Nhiều server" (không bắt buộc).
 - `TENANT_BASE_DOMAIN`: domain chứa địa chỉ workspace, ví dụ `app.example.com`. Có nó thì signup bắt buộc `address` (3-40 ký tự `a-z0-9-`, không phải từ dành riêng như `www`, `admin`) và workspace `acme` trả lời ở `acme.app.example.com`. Để trống thì signup không đặt hostname.

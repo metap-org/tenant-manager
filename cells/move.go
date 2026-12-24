@@ -252,6 +252,10 @@ func (c *Cells) copy(
 	if err := pipe(ctx, from, into); err != nil {
 		return err
 	}
+	// The copy has no grants: their role could be missing in the other cell.
+	if err := target.Open(ctx, provision.DatabaseName(id), into); err != nil {
+		return err
+	}
 	return same(ctx, from, into)
 }
 
@@ -448,9 +452,12 @@ func (c *Cell) freeze(ctx context.Context, id uuid.UUID) error {
 }
 
 // disconnect ends the connections that a database has now, and waits until they are gone. New ones may come.
+// Those without a user are of Postgres itself, such as autovacuum: only a superuser may end them, and they
+// stop nothing here.
 func (c *Cell) disconnect(ctx context.Context, database string) error {
 	rows, err := c.Admin.Query(ctx,
-		`SELECT pid FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, database)
+		`SELECT pid FROM pg_stat_activity
+		 WHERE datname = $1 AND pid <> pg_backend_pid() AND usename IS NOT NULL`, database)
 	if err != nil {
 		return err
 	}

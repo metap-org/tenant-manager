@@ -36,6 +36,28 @@ type Provisioner struct {
 	Admin   *pgxpool.Pool
 	DSN     DSN
 	Migrate Migrate
+	// AppRole is the role with which the product uses the databases, when that is not the one of DSN. It gets
+	// the rights of Grant after each migration.
+	AppRole string
+}
+
+// bring migrates the database of dsn, and lets the product use it.
+func (p *Provisioner) bring(ctx context.Context, name, dsn string) error {
+	if err := p.Migrate(ctx, dsn); err != nil {
+		return fmt.Errorf("migrating database %s: %w", name, err)
+	}
+	return p.Open(ctx, name, dsn)
+}
+
+// Open lets the product use a database that has its tables already, such as a copy.
+func (p *Provisioner) Open(ctx context.Context, name, dsn string) error {
+	if p.AppRole == "" {
+		return nil
+	}
+	if err := Grant(ctx, dsn, p.AppRole); err != nil {
+		return fmt.Errorf("letting %s use database %s: %w", p.AppRole, name, err)
+	}
+	return nil
 }
 
 // Provision creates the tenant's database when it does not exist, then migrates it. Running it
@@ -62,8 +84,8 @@ func (p *Provisioner) Provision(ctx context.Context, id uuid.UUID) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if err := p.Migrate(ctx, dsn); err != nil {
-		return "", fmt.Errorf("migrating database %s: %w", name, err)
+	if err := p.bring(ctx, name, dsn); err != nil {
+		return "", err
 	}
 	return name, nil
 }
@@ -76,10 +98,7 @@ func (p *Provisioner) Upgrade(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	if err := p.Migrate(ctx, dsn); err != nil {
-		return fmt.Errorf("migrating database %s: %w", name, err)
-	}
-	return nil
+	return p.bring(ctx, name, dsn)
 }
 
 // UpgradeAll runs Upgrade for each tenant, at most parallel at a time, and tells done about each. One
