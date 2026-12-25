@@ -103,10 +103,9 @@ Mặc định mọi pod của sản phẩm phục vụ mọi tenant ở mọi ce
 |---|---|
 | `registry.New(pool).InCell("b")` | `List` chỉ trả tenant của cell `b`, `Get` từ chối tenant khác bằng `ErrElsewhere`. metap có `tenancy.PartialRegistry` thì trả 421 cho các tenant đó |
 | `dsn.NewOneCellStore("b", template, nil)` | chỉ biết server của cell `b` |
-| `cellproxy` | proxy đứng trước: tìm tenant theo phiên đăng nhập, `X-Tenant-ID` rồi `Host`, nhớ cell của nó 30 giây và chuyển request tới đó. Cell trả 421 thì hỏi lại và gửi lại một lần. Hết 30 giây thì vẫn dùng câu trả lời cũ trong lúc hỏi lại, tới một giờ, nên danh sách tenant treo hay tắt thì tenant đã biết không phải chờ. Mỗi dịch vụ của một cell nhận nhiều nhất 1.000 request cùng lúc qua một bản proxy, quá thì trả 503 ngay |
 | `TENANT_JOBS_DATABASE=<db>` | tên DB riêng của sản phẩm trong mỗi cell, nếu có hàng đợi của metap. `move-tenant` mang theo những việc chưa xong. Cần khi mỗi cell có hàng đợi riêng, không đặt khi dùng chung |
 
-`cellproxy` không kiểm tra quyền gì, và chỉ dùng token để chọn cell: cell vẫn tự kiểm tra như khi không có proxy. Tenant vừa chuyển cell có thể nhận 503 tới 30 giây, vì cell mới còn nhớ câu trả lời cũ.
+Một proxy đứng trước các cell do sản phẩm tự có, vì nó phải chịu mọi request. Nó tìm tenant theo phiên đăng nhập, `X-Tenant-ID` rồi `Host`, hỏi cell của tenant trong `tm.tm_tenants`, và khi cell trả 421 kèm `X-Tenant-Elsewhere` thì hỏi lại rồi gửi lại một lần. Bản đang dùng là [`nextgen-gateway`](https://github.com/tuannm99/podzone/tree/master/nextgen-gateway) của podzone, viết bằng Rust; bản Go trước đây nằm ở repo này đã bỏ, vì mỗi request tốn CPU gấp hơn hai lần. Tenant vừa chuyển cell có thể nhận 503 tới 30 giây, vì cell mới còn nhớ câu trả lời cũ.
 
 ## Tenant không ai dùng thì ngủ
 

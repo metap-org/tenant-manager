@@ -37,7 +37,7 @@ var (
 func New(pool *pgxpool.Pool) *Registry { return &Registry{pool: pool} }
 
 // InCell is the same Registry for a process that serves the tenants of one cell: List leaves out the others, and
-// Get refuses them with ErrElsewhere. A metap with tenancy.PartialRegistry answers 421 then, and package cellproxy
+// Get refuses them with ErrElsewhere. A metap with tenancy.PartialRegistry answers 421 then, and a proxy in front
 // sends the request to the right cell.
 func (r *Registry) InCell(cell string) *Registry {
 	return &Registry{
