@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.11.0
-	github.com/metap-org/metap v1.2.1-0.20261225072533-f327958e8230
+	github.com/metap-org/metap v1.2.1-0.20261225114937-1976fde6f067
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/sync v0.25.0
 )
