@@ -168,15 +168,20 @@ func (c *Cells) place(ctx context.Context, id uuid.UUID) (string, error) {
 
 // row is where a tenant is.
 type row struct {
-	state, cell, movingTo string
+	state, cell, movingTo, sleep string
 }
 
 func (c *Cells) row(ctx context.Context, id uuid.UUID) (row, error) {
 	out := row{}
 	err := c.Pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT %q, coalesce(%q, $2), coalesce(%q, '') FROM %s WHERE id = $1`,
-		entities.FieldState, entities.FieldCell, entities.FieldMovingTo, entities.TableName),
-		id, dsn.DefaultCell).Scan(&out.state, &out.cell, &out.movingTo)
+		`SELECT %q, coalesce(%q, $2), coalesce(%q, ''), coalesce(%q, '') FROM %s WHERE id = $1`,
+		entities.FieldState,
+		entities.FieldCell,
+		entities.FieldMovingTo,
+		entities.FieldSleep,
+		entities.TableName,
+	),
+		id, dsn.DefaultCell).Scan(&out.state, &out.cell, &out.movingTo, &out.sleep)
 	if err != nil {
 		return out, fmt.Errorf("reading the tenant: %w", err)
 	}
@@ -185,14 +190,19 @@ func (c *Cells) row(ctx context.Context, id uuid.UUID) (row, error) {
 
 // UpgradeAll migrates the database that each active and suspended tenant has, one cell after the other in the
 // order of TENANT_CELLS. A failure stops it before the next cell, so the first one can be a cell for tests.
-// done hears about each tenant.
+// done hears about each tenant. One that sleeps is migrated when it wakes up.
 func (c *Cells) UpgradeAll(
 	ctx context.Context, parallel int, done func(cell string, id uuid.UUID, err error),
 ) error {
 	rows, err := c.Pool.Query(ctx, fmt.Sprintf(
 		`SELECT id, coalesce(%q, $1), coalesce(%q, '') FROM %s
-		 WHERE NOT deleted AND %q IN ($2, $3) ORDER BY created_at, id`,
-		entities.FieldCell, entities.FieldMovingTo, entities.TableName, entities.FieldState),
+		 WHERE NOT deleted AND %q IN ($2, $3) AND coalesce(%q, '') = '' ORDER BY created_at, id`,
+		entities.FieldCell,
+		entities.FieldMovingTo,
+		entities.TableName,
+		entities.FieldState,
+		entities.FieldSleep,
+	),
 		dsn.DefaultCell, entities.StateActive, entities.StateSuspended)
 	if err != nil {
 		return fmt.Errorf("listing the tenants: %w", err)

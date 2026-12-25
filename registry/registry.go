@@ -37,7 +37,7 @@ var (
 func New(pool *pgxpool.Pool) *Registry { return &Registry{pool: pool} }
 
 // InCell is the same Registry for a process that serves the tenants of one cell: List leaves out the others, and
-// Get refuses them with ErrElsewhere. A metap with tenancy.PartialRegistry answers 421 then, and package cellproxy
+// Get refuses them with ErrElsewhere. A metap with tenancy.PartialRegistry answers 421 then, and a proxy in front
 // sends the request to the right cell.
 func (r *Registry) InCell(cell string) *Registry {
 	return &Registry{
@@ -79,18 +79,19 @@ func (r *Registry) Cell(ctx context.Context, id uuid.UUID) (string, error) {
 // Get routes a tenant id. A tenant this registry has never heard of is refused (deleted), never
 // served from somewhere else: the Router would otherwise treat "no row" as the shared database.
 func (r *Registry) Get(ctx context.Context, id uuid.UUID) (*tenancy.TenantRouting, error) {
-	var state, cell, movingTo string
+	var state, cell, movingTo, sleep string
 	err := r.pool.QueryRow(
 		ctx,
 		fmt.Sprintf(
-			`SELECT %q, coalesce(%q, ''), coalesce(%q, '') FROM %s WHERE id = $1 AND deleted = false`,
+			`SELECT %q, coalesce(%q, ''), coalesce(%q, ''), coalesce(%q, '') FROM %s WHERE id = $1 AND deleted = false`,
 			entities.FieldState,
 			entities.FieldCell,
 			entities.FieldMovingTo,
+			entities.FieldSleep,
 			entities.TableName,
 		),
 		id,
-	).Scan(&state, &cell, &movingTo)
+	).Scan(&state, &cell, &movingTo, &sleep)
 	unknown := errors.Is(err, pgx.ErrNoRows)
 	if unknown {
 		state, err = entities.StateDeleted, nil
@@ -101,7 +102,7 @@ func (r *Registry) Get(ctx context.Context, id uuid.UUID) (*tenancy.TenantRoutin
 	if !unknown && r.cell != "" && r.cell != cmp.Or(cell, dsn.DefaultCell) {
 		return nil, ErrElsewhere
 	}
-	status, err := status(state, movingTo)
+	status, err := status(state, movingTo, sleep)
 	if err != nil {
 		return nil, err
 	}
@@ -117,13 +118,14 @@ func strategy(cell string, id uuid.UUID) tenancy.TenantStrategy {
 
 // List implements tenancy.TenantLister: the tenants whose own database exists and may hold work —
 // active and suspended ones. A tenant still provisioning has no database to visit yet and a deleted
-// one is gone, so a caller draining audit entries or bootstrapping accounts never opens either.
+// one is gone, so a caller draining audit entries or bootstrapping accounts never opens either. Nor one that sleeps, as
+// work in the background would wake it.
 func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 	rows, err := r.pool.Query(
 		ctx,
 		fmt.Sprintf(
 			`SELECT id, %q, created_at, coalesce(%q, ''), coalesce(%q, '') FROM %s
-			 WHERE deleted = false AND %q IN ($1, $2) AND ($3 = '' OR coalesce(%q, $4) = $3)
+			 WHERE deleted = false AND %q IN ($1, $2) AND ($3 = '' OR coalesce(%q, $4) = $3) AND coalesce(%q, '') = ''
 			 ORDER BY created_at, id`,
 			entities.FieldState,
 			entities.FieldCell,
@@ -131,6 +133,7 @@ func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 			entities.TableName,
 			entities.FieldState,
 			entities.FieldCell,
+			entities.FieldSleep,
 		),
 		entities.StateActive,
 		entities.StateSuspended,
@@ -153,7 +156,7 @@ func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 		if err := rows.Scan(&id, &state, &created, &cell, &moving); err != nil {
 			return nil, err
 		}
-		st, err := status(state, moving)
+		st, err := status(state, moving, "")
 		if err != nil {
 			return nil, err
 		}
@@ -168,9 +171,15 @@ func (r *Registry) List(ctx context.Context) ([]tenancy.TenantSummary, error) {
 }
 
 // status of a tenant. While its database moves only an active one would be served, so only that one differs.
-func status(state, movingTo string) (tenancy.TenantStatus, error) {
-	if state == entities.StateActive && movingTo != "" {
-		return tenancy.StatusMigrating, nil
+func status(state, movingTo, sleep string) (tenancy.TenantStatus, error) {
+	if state == entities.StateActive {
+		switch {
+		case movingTo != "":
+			return tenancy.StatusMigrating, nil
+		case sleep != "":
+			// Also one that closes: waking it opens it at once.
+			return tenancy.StatusAsleep, nil
+		}
 	}
 	switch state {
 	case entities.StateProvisioning:

@@ -29,11 +29,12 @@ const monthsAhead = 3
 // the next day.
 func (c *Cells) KeepHistory(ctx context.Context, keep int, now time.Time) (int, error) {
 	rows, err := c.Pool.Query(ctx, fmt.Sprintf(
-		`SELECT id, coalesce(%q, $1) FROM %s WHERE NOT deleted AND %q IN ($2, $3) AND coalesce(%q, '') = '' ORDER BY id`,
+		`SELECT id, coalesce(%q, $1) FROM %s WHERE NOT deleted AND %q IN ($2, $3) AND coalesce(%q, '') = '' AND coalesce(%q, '') = '' ORDER BY id`,
 		entities.FieldCell,
 		entities.TableName,
 		entities.FieldState,
 		entities.FieldMovingTo,
+		entities.FieldSleep,
 	),
 		dsn.DefaultCell, entities.StateActive, entities.StateSuspended)
 	if err != nil {

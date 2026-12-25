@@ -36,6 +36,7 @@ go run ./cmd/tenant-manager                   # service
 go run ./cmd/tenant-manager migrate-tenants   # đưa DB của mọi tenant đã có lên migration của bản này
 go run ./cmd/tenant-manager limit-tenant <id>          # xem hoặc đổi giới hạn của một tenant
 go run ./cmd/tenant-manager move-tenant <id> <cell>    # chuyển một tenant sang cell khác, xem "Nhiều server"
+go run ./cmd/tenant-manager sleeper                    # cho tenant không ai dùng đi ngủ và đánh thức, xem "Tenant không ai dùng thì ngủ"
 ```
 
 DB mới nhận migration lúc được tạo. DB đã có chỉ nhận migration mới (của metap và của sản phẩm) khi chạy
@@ -102,10 +103,29 @@ Mặc định mọi pod của sản phẩm phục vụ mọi tenant ở mọi ce
 |---|---|
 | `registry.New(pool).InCell("b")` | `List` chỉ trả tenant của cell `b`, `Get` từ chối tenant khác bằng `ErrElsewhere`. metap có `tenancy.PartialRegistry` thì trả 421 cho các tenant đó |
 | `dsn.NewOneCellStore("b", template, nil)` | chỉ biết server của cell `b` |
-| `cellproxy` | proxy đứng trước: tìm tenant theo phiên đăng nhập, `X-Tenant-ID` rồi `Host`, nhớ cell của nó 30 giây và chuyển request tới đó. Cell trả 421 thì hỏi lại và gửi lại một lần. Hết 30 giây thì vẫn dùng câu trả lời cũ trong lúc hỏi lại, tới một giờ, nên danh sách tenant treo hay tắt thì tenant đã biết không phải chờ. Mỗi dịch vụ của một cell nhận nhiều nhất 1.000 request cùng lúc qua một bản proxy, quá thì trả 503 ngay |
 | `TENANT_JOBS_DATABASE=<db>` | tên DB riêng của sản phẩm trong mỗi cell, nếu có hàng đợi của metap. `move-tenant` mang theo những việc chưa xong. Cần khi mỗi cell có hàng đợi riêng, không đặt khi dùng chung |
 
-`cellproxy` không kiểm tra quyền gì, và chỉ dùng token để chọn cell: cell vẫn tự kiểm tra như khi không có proxy. Tenant vừa chuyển cell có thể nhận 503 tới 30 giây, vì cell mới còn nhớ câu trả lời cũ.
+Một proxy đứng trước các cell do sản phẩm tự có, vì nó phải chịu mọi request. Nó tìm tenant theo phiên đăng nhập, `X-Tenant-ID` rồi `Host`, hỏi cell của tenant trong `tm.tm_tenants`, và khi cell trả 421 kèm `X-Tenant-Elsewhere` thì hỏi lại rồi gửi lại một lần. Bản đang dùng là [`nextgen-gateway`](https://github.com/tuannm99/podzone/tree/master/nextgen-gateway) của podzone, viết bằng Rust; bản Go trước đây nằm ở repo này đã bỏ, vì mỗi request tốn CPU gấp hơn hai lần. Tenant vừa chuyển cell có thể nhận 503 tới 30 giây, vì cell mới còn nhớ câu trả lời cũ.
+
+## Tenant không ai dùng thì ngủ
+
+Mỗi tenant là một database, và database không ai dùng vẫn chiếm đĩa, vẫn phải migrate, vẫn bị mọi việc chạy nền ghé qua.
+`tenant-manager sleeper` là một tiến trình riêng, chạy cạnh dịch vụ (một bản là đủ), làm hai việc:
+
+- **Cho ngủ**, mỗi giờ một lần: tenant `active` mà `TENANT_SLEEP_AFTER_DAYS` ngày không có phiên đăng nhập, API key, thay đổi hay sự kiện
+  nào thì đóng lại, chờ 35 giây như `move-tenant`, `pg_dump` vào kho file của tenant, đọc lại để so mã băm, rồi mới xoá database. Còn việc
+  hay sự kiện chưa xử lý, hoặc database lớn hơn `TENANT_SLEEP_MAX_MB`, thì không ngủ.
+- **Đánh thức:** request đầu tiên cần tới database gọi `registry.Wake` và đợi (metap có `tenancy.TenantWaker`, tối đa 20 giây, quá thì trả
+  503 và lần sau thử lại). `sleeper` phục hồi database, chạy migration của bản hiện tại rồi mở tenant.
+
+Cột `sleep` của tenant nói nó đang ở đâu: trống, `closing`, `asleep`, `waking`. Tiến trình chết ở bước nào cũng chạy tiếp được.
+Tenant đang ngủ không nằm trong `registry.List`, nên việc chạy nền và `migrate-tenants` bỏ qua nó. Muốn chuyển cell thì đánh thức trước.
+
+- Sản phẩm phải dùng `registry` của bản này. Bản cũ hơn sẽ mở một database không còn. Muốn quay về bản cũ thì
+  `tenant-manager wake-tenant <id>` từng tenant có `sleep` khác trống.
+- `sleeper` cần `pg_dump` và `pg_restore` **đúng bản lớn** của server, và kho file của sản phẩm (`S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`,
+  `S3_ACCESS_KEY`, `S3_SECRET_KEY`). `TENANT_SLEEP_AFTER_DAYS` mặc định 0 là không cho ai ngủ, nhưng vẫn đánh thức.
+- Bản sao lưu database hằng ngày không có tenant đang ngủ: hãy sao lưu cả kho file.
 
 ## Giới hạn riêng cho một tenant
 
