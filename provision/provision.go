@@ -10,12 +10,19 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/metap-org/metap/migrations"
 	"github.com/metap-org/metap/pkg/db"
 	dbmigrate "github.com/metap-org/metap/pkg/db/migrate"
+)
+
+// Codes of Postgres.
+const (
+	insufficientPrivilege = "42501"
+	objectInUse           = "55006"
 )
 
 // DatabaseName is the database of a tenant, derived from its id and nothing else.
@@ -134,11 +141,25 @@ func (p *Provisioner) UpgradeAll(
 // Drop removes the tenant's database and everything in it. It is the one destructive call here and
 // is never made on a tenant's behalf automatically.
 func (p *Provisioner) Drop(ctx context.Context, id uuid.UUID) error {
-	name := DatabaseName(id)
-	if _, err := p.Admin.Exec(
-		ctx,
-		"DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)",
-	); err != nil {
+	return DropDatabase(ctx, p.Admin, DatabaseName(id))
+}
+
+// DropDatabase removes a database and closes the connections to it. When autovacuum works in it, Postgres lets only a
+// superuser do both at once. Without FORCE it stops autovacuum for anybody, but no other connection.
+func DropDatabase(ctx context.Context, admin *pgxpool.Pool, name string) error {
+	drop := "DROP DATABASE IF EXISTS " + pgx.Identifier{name}.Sanitize()
+	var err error
+	for range 3 {
+		var said *pgconn.PgError
+		_, err = admin.Exec(ctx, drop+" WITH (FORCE)")
+		if errors.As(err, &said) && said.Code == insufficientPrivilege {
+			_, err = admin.Exec(ctx, drop)
+		}
+		if !errors.As(err, &said) || said.Code != objectInUse {
+			break
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("dropping database %s: %w", name, err)
 	}
 	return nil

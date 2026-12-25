@@ -139,6 +139,18 @@ func TestATenantThatNobodyUsesSleepsUntilSomebodyComes(t *testing.T) {
 		require.Contains(t, w.databases(t), other)
 	}
 	require.Len(t, storage.kept, 2)
+	// One that could not be dropped goes the next time.
+	name := provision.DatabaseName(id)
+	for _, cell := range w.All {
+		if cell.Name == dsn.DefaultCell {
+			_, err = cell.Admin.Exec(t.Context(), `CREATE DATABASE `+name)
+		}
+	}
+	require.NoError(t, err)
+	slept, err = s.SleepIdle(t.Context(), time.Now())
+	require.NoError(t, err)
+	require.Zero(t, slept)
+	require.NotContains(t, w.databases(t), id)
 	require.Error(t, w.Move(t.Context(), id, "b", func(string) {}))
 
 	tenants := registry.New(w.Pool)

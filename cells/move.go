@@ -434,9 +434,7 @@ func (c *Cell) retiredBefore(
 }
 
 func (c *Cell) dropNamed(ctx context.Context, name string) error {
-	_, err := c.Admin.Exec(ctx,
-		"DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
-	return err
+	return provision.DropDatabase(ctx, c.Admin, name)
 }
 
 func (c *Cell) has(ctx context.Context, database string) (bool, error) {
