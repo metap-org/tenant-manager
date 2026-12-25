@@ -413,6 +413,14 @@
             "Backfilled": true
           }
         },
+        "sleep": {
+          "SQLType": "text",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
+          }
+        },
         "state": {
           "SQLType": "text",
           "Nullable": true,
@@ -443,6 +451,14 @@
           "Origin": {
             "Kind": 0,
             "Backfilled": false
+          }
+        },
+        "usedAt": {
+          "SQLType": "timestamptz",
+          "Nullable": true,
+          "Origin": {
+            "Kind": 1,
+            "Backfilled": true
           }
         },
         "version": {

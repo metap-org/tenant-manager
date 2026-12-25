@@ -82,7 +82,8 @@ func New(finder *Finder, cells map[string]string, home string) (*Proxy, error) {
 	p.next = &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 5 * time.Second,
-		MaxIdleConnsPerHost: 100,
+		// With fewer, a cell with more requests than this gets a new connection for each one.
+		MaxIdleConnsPerHost: perCell,
 		IdleConnTimeout:     time.Minute,
 		// The answer goes on as it came.
 		DisableCompression: true,
@@ -91,9 +92,22 @@ func New(finder *Finder, cells map[string]string, home string) (*Proxy, error) {
 		Rewrite:      forward,
 		Transport:    p,
 		ErrorHandler: failed,
+		BufferPool:   &buffers{},
 	}
 	return p, nil
 }
+
+// buffers lends httputil the memory through which an answer goes.
+type buffers struct{ pool sync.Pool }
+
+func (b *buffers) Get() []byte {
+	if buffer, ok := b.pool.Get().(*[]byte); ok {
+		return *buffer
+	}
+	return make([]byte, 32<<10)
+}
+
+func (b *buffers) Put(buffer []byte) { b.pool.Put(&buffer) }
 
 // forward keeps what the proxy in front said about the caller, and adds that proxy, as each one does.
 func forward(r *httputil.ProxyRequest) {
@@ -166,8 +180,10 @@ func (p *Proxy) send(r *http.Request, name string) (*http.Response, error) {
 		return nil, fmt.Errorf("cell %s: %w", name, errFull)
 	}
 	leave := sync.OnceFunc(func() { <-to.places })
-	out := r.Clone(r.Context())
-	out.URL.Scheme, out.URL.Host = to.at.Scheme, to.at.Host
+	// The headers are httputil's copy already, and nobody changes them here.
+	out, address := r.WithContext(r.Context()), *r.URL
+	address.Scheme, address.Host = to.at.Scheme, to.at.Host
+	out.URL = &address
 	// The service finds the tenant by the address that the caller used.
 	out.Host = r.Host
 	response, err := p.next.RoundTrip(out)

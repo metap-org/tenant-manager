@@ -9,6 +9,9 @@
 //
 // `tenant-manager limit-tenant <id> [name=number]...` shows and changes the limits of a tenant, see registry.SetLimits.
 //
+// `tenant-manager sleeper` runs next to the service, puts tenants that nobody uses into the storage and brings them back, see
+// cells.Sleeper. `tenant-manager wake-tenant <id>` brings one back by hand.
+//
 // Environment (besides metap's own: DATABASE_URL, JWKS_KEYS_DIR, ...):
 //
 //	TENANT_ADMIN_DATABASE_URL  a role that may CREATE and DROP DATABASE on the tenant server
@@ -26,10 +29,14 @@
 //	LIFECYCLE_SECRET           shared secret of /lifecycle/* (a product service's lifecycle.Client); unset serves none
 //	AUDIT_KEEP_MONTHS          months of history older than this many leave the databases of the tenants, once the product has
 //	                           them in its storage, see cells.KeepHistory (default 0 = all stay)
+//	S3_BUCKET, S3_ENDPOINT, S3_REGION, S3_ACCESS_KEY, S3_SECRET_KEY  the storage of the product, for sleeper and wake-tenant
+//	TENANT_SLEEP_AFTER_DAYS    how long nobody used a tenant that goes to sleep (default 0 = none does)
+//	TENANT_SLEEP_MAX_MB        the largest database that sleeps (default 200, 0 = any)
 //	TENANT_PURGE_INTERVAL_SECONDS  how often tenants past their deletion retention are marked deleted (default 3600, 0 = off)
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +64,7 @@ import (
 	"github.com/metap-org/metap/pkg/config"
 	dbmigrate "github.com/metap-org/metap/pkg/db/migrate"
 	"github.com/metap-org/metap/pkg/kit/standard"
+	"github.com/metap-org/metap/pkg/storage/s3store"
 	"github.com/metap-org/metap/pkg/tenancy"
 	"github.com/metap-org/metap/pkg/web"
 
@@ -78,7 +86,10 @@ import (
 func main() {
 	config.MustLoadFileFromEnv()
 	if len(os.Args) > 1 &&
-		slices.Contains([]string{"migrate-tenants", "move-tenant", "limit-tenant"}, os.Args[1]) {
+		slices.Contains(
+			[]string{"migrate-tenants", "move-tenant", "limit-tenant", "sleeper", "wake-tenant"},
+			os.Args[1],
+		) {
 		if err := command(os.Args[1], os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", os.Args[1], err)
 			os.Exit(1)
@@ -177,7 +188,12 @@ func command(name string, args []string) error {
 	// A move that is told to stop opens the tenant again.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	config, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return fmt.Errorf("DATABASE_URL: %w", err)
+	}
+	config.MaxConns = max(config.MaxConns, cells.SleeperConnections)
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return fmt.Errorf("connecting with DATABASE_URL: %w", err)
 	}
@@ -190,8 +206,11 @@ func command(name string, args []string) error {
 		return err
 	}
 	defer all.Close()
-	if name == "move-tenant" {
+	switch name {
+	case "move-tenant":
 		return moveTenant(ctx, all, args, os.Stdout)
+	case "sleeper", "wake-tenant":
+		return sleeping(ctx, all, name, args)
 	}
 	if role := os.Getenv("TENANT_APP_ROLE"); role != "" {
 		if err := registry.Grant(ctx, pool, role); err != nil {
@@ -308,4 +327,44 @@ func openCells(ctx context.Context, pool *pgxpool.Pool) (*cells.Cells, *dsn.Stor
 	}
 	all, err := cells.FromEnv(ctx, pool, store, provision.ProductMigrations(product))
 	return all, store, err
+}
+
+// sleeping runs the sleeper, or wakes one tenant by hand. Both need the tools of Postgres.
+func sleeping(ctx context.Context, all *cells.Cells, name string, args []string) error {
+	bucket, err := env.Require("S3_BUCKET")
+	if err != nil {
+		return err
+	}
+	storage, err := s3store.NewS3ObjectStore(ctx, s3store.S3ObjectStoreConfig{
+		Bucket:         bucket,
+		EndpointURL:    os.Getenv("S3_ENDPOINT"),
+		Region:         cmp.Or(os.Getenv("S3_REGION"), "us-east-1"),
+		AccessKey:      os.Getenv("S3_ACCESS_KEY"),
+		SecretKey:      os.Getenv("S3_SECRET_KEY"),
+		ForcePathStyle: true,
+	})
+	if err != nil {
+		return err
+	}
+	s := &cells.Sleeper{
+		Cells:    all,
+		Storage:  storage,
+		Idle:     time.Duration(env.Int("TENANT_SLEEP_AFTER_DAYS", 0)) * 24 * time.Hour,
+		MaxBytes: int64(env.Int("TENANT_SLEEP_MAX_MB", 200)) << 20,
+	}
+	if name == "sleeper" {
+		slog.Info("tenant-manager: the sleeper runs", "idle", s.Idle.String())
+		if err := s.Run(ctx); !errors.Is(err, context.Canceled) {
+			return err
+		}
+		return nil
+	}
+	if len(args) != 1 {
+		return errors.New("usage: tenant-manager wake-tenant <id>")
+	}
+	id, err := uuid.Parse(args[0])
+	if err != nil {
+		return err
+	}
+	return s.WakeUp(ctx, id)
 }

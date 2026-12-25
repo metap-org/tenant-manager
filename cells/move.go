@@ -50,6 +50,9 @@ func (c *Cells) Move(ctx context.Context, id uuid.UUID, to string, say func(stri
 		if at.state != entities.StateActive && at.state != entities.StateSuspended {
 			return fmt.Errorf("a tenant that is %s cannot move", at.state)
 		}
+		if at.sleep != "" {
+			return errors.New("this tenant sleeps, and has no database to move: wake it first")
+		}
 		if at.movingTo != "" && at.movingTo != to {
 			return fmt.Errorf("a move to %s did not end: run that again, or cancel it", at.movingTo)
 		}
@@ -187,7 +190,7 @@ func fits(ctx context.Context, source, target *Cell) error {
 		}
 		if version < from || version > to {
 			return fmt.Errorf(
-				"%s is of Postgres %d, and this move needs %d to %d",
+				"%s is of Postgres %d, and this needs %d to %d",
 				name,
 				version,
 				from,

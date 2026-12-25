@@ -29,6 +29,11 @@ const (
 	// FieldLimits is what this tenant may use when that differs from what the product gives everybody, as an
 	// object of whole numbers (registry.SetLimits).
 	FieldLimits = "limits"
+	// FieldSleep says where the database is when nobody used it for long: "" is on its server, and the others are
+	// SleepClosing, SleepAsleep and SleepWaking.
+	FieldSleep = "sleep"
+	// FieldUsedAt is a time at which somebody used the tenant. It is only looked up when it is long ago.
+	FieldUsedAt = "usedAt"
 )
 
 // RolePlatformAdmin is the role of the people who run the platform. They are accounts of tenant-manager's
@@ -60,6 +65,16 @@ const (
 	StateDeleted      = "deleted"
 )
 
+// Where a database is that nobody needs (cells.Sleep).
+const (
+	// SleepClosing is on its way to the storage. Its server still has it.
+	SleepClosing = "closing"
+	// SleepAsleep is in the storage only.
+	SleepAsleep = "asleep"
+	// SleepWaking is on its way back. The storage still has it.
+	SleepWaking = "waking"
+)
+
 // TableName is the table the registry reads.
 var TableName = reconciler.QualifiedTableNameIn(Tenants, "tm")
 
@@ -88,6 +103,10 @@ func TenantEntity() metadata.EntityDefinition {
 	movingTo.System = metadata.Ptr(true)
 	limits := metadata.NewField(FieldLimits, "Limits", metadata.KindJSON)
 	limits.System = metadata.Ptr(true)
+	sleep := metadata.NewField(FieldSleep, "Sleep", metadata.KindString)
+	sleep.System = metadata.Ptr(true)
+	usedAt := metadata.NewField(FieldUsedAt, "Used at", metadata.KindDatetime)
+	usedAt.System = metadata.Ptr(true)
 	return metadata.EntityDefinition{
 		Name:      Tenants,
 		Label:     "Tenant",
@@ -103,6 +122,8 @@ func TenantEntity() metadata.EntityDefinition {
 			cell,
 			movingTo,
 			limits,
+			sleep,
+			usedAt,
 		},
 		ListViews: []metadata.EntityListView{{
 			Name: "default", Label: "Default",
