@@ -1,6 +1,7 @@
 package cells
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,8 +125,49 @@ func (s *Sleeper) SleepIdle(ctx context.Context, now time.Time) (int, error) {
 		}
 	}
 	flush()
-	return slept, errors.Join(failed...)
+	return slept, errors.Join(append(failed, s.clear(ctx))...)
 }
+
+// clear drops the databases that were left when their tenants went to sleep.
+func (s *Sleeper) clear(ctx context.Context) error {
+	rows, err := s.Pool.Query(ctx, fmt.Sprintf(`SELECT id FROM %s WHERE NOT deleted AND %q = $1`,
+		entities.TableName, entities.FieldSleep), entities.SleepAsleep)
+	if err != nil {
+		return err
+	}
+	asleep, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	there, err := s.Existing(ctx)
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(asleep, compare)
+	var failed []error
+	for _, id := range there {
+		if _, sleeps := slices.BinarySearchFunc(asleep, id, compare); !sleeps {
+			continue
+		}
+		err := s.alone(ctx, id, func() error {
+			at, err := s.row(ctx, id)
+			if err != nil || at.sleep != entities.SleepAsleep {
+				return err
+			}
+			cell, err := s.named(at.cell)
+			if err != nil {
+				return err
+			}
+			return cell.Drop(ctx, id)
+		})
+		if err != nil && !errors.Is(err, ErrBusy) {
+			failed = append(failed, fmt.Errorf("tenant %s: %w", id, err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+func compare(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) }
 
 // close says that a tenant is about to sleep, if nobody used it since before.
 func (s *Sleeper) close(
