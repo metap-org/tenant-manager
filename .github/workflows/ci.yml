@@ -1,6 +1,6 @@
 name: CI
 
-# tenant-manager requires a released github.com/metap-org/metap (go.mod); no sibling checkout is
+# tenant-manager pins github.com/metap-org/metap in go.mod, see CLAUDE.md; no sibling checkout is
 # needed. To try a change that spans both repos, use a local go.work (see README.md).
 
 on:
