@@ -56,6 +56,7 @@ Biến môi trường, ngoài các biến của metap (`DATABASE_URL`, `JWKS_KEY
 - `TENANT_DSN_TEMPLATE`: chuỗi kết nối có `{database}`, ví dụ `postgres://app:pw@db/{database}`.
 - `TENANT_CELLS`, `TENANT_NEW_CELLS`: xem "Nhiều server" (không bắt buộc).
 - `TENANT_BASE_DOMAIN`: domain chứa địa chỉ workspace, ví dụ `app.example.com`. Có nó thì signup bắt buộc `address` (3-40 ký tự `a-z0-9-`, không phải từ dành riêng như `www`, `admin`) và workspace `acme` trả lời ở `acme.app.example.com`. Để trống thì signup không đặt hostname.
+- `AUDIT_KEEP_MONTHS`: số tháng nhật ký (audit trail của metap) ở lại database của mỗi tenant (mặc định 0 = giữ hết). Mỗi ngày một lần, tenant-manager tạo sẵn bảng nhật ký cho ba tháng tới, vì sản phẩm dùng `TENANT_APP_ROLE` không tạo được bảng, rồi bỏ những tháng cũ hơn mà sản phẩm **đã ghi trọn vào kho file** bằng `audit.Archive`. Tháng chưa nằm trong kho không bao giờ bị bỏ (`cells.KeepHistory`).
 - `LIFECYCLE_SECRET`: bí mật dùng chung cho `/lifecycle/*` (để trống thì không phục vụ). `TENANT_PURGE_INTERVAL_SECONDS`: chu kỳ đánh dấu `deleted` cho tenant quá hạn xoá (mặc định 3600, 0 = tắt). `TENANT_DROP_AFTER_SECONDS`: bật xoá DB của tenant đã `deleted` được ít nhất chừng này giây (mặc định 0 = **tắt**).
 - `PRODUCT_NAME`, `PRODUCT_MIGRATIONS_DIR`: migration của sản phẩm mà DB mới của tenant nhận (không bắt buộc).
 
@@ -128,7 +129,7 @@ go test -tags integration ./...    # cần hai server Postgres, role được CR
                                    # TEST_SECOND_DATABASE_URL), cùng pg_dump và pg_restore
 ```
 
-metap được ghim bằng `require github.com/metap-org/metap` trong `go.mod` (hiện `v1.0.0`), không cần checkout cạnh repo. Để thử một thay đổi trải qua cả hai repo, dùng `go.work` cục bộ (không commit): `go work init . ../metap` — Go sẽ dùng mã ở `../metap` thay cho bản đã ghim. Nâng phiên bản: `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
+metap được ghim bằng `require github.com/metap-org/metap` trong `go.mod` (hiện là một commit đã merge sau `v1.2.0`, vì `cells.KeepHistory` cần `audit.DropArchived`; bản metap kế tiếp ra thì ghim lại bản đó), không cần checkout cạnh repo. Để thử một thay đổi trải qua cả hai repo, dùng `go.work` cục bộ (không commit): `go work init . ../metap` — Go sẽ dùng mã ở `../metap` thay cho bản đã ghim. Nâng phiên bản: `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
 
 ## Signup, resolve tenant, platform admin (bước 4 của roadmap 128)
 

@@ -12,6 +12,7 @@ exist, their state, and the one database each has. metap itself has no tenancy o
 It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`). Its Go module requires a released
 `github.com/metap-org/metap` (pinned in `go.mod`, no `replace`); to try a change spanning both repos use a local, uncommitted
 `go work init . ../metap`. Upgrade with `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
+Until the release after v1.2.0 it is pinned to a merged commit of metap, for `audit.DropArchived`. Go back to a release then.
 
 ## Layout
 

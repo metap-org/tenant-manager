@@ -24,6 +24,8 @@
 //	PRODUCT_MIGRATIONS_DIR     that product's migration directory (optional)
 //	TENANT_BASE_DOMAIN         domain the workspaces' addresses are under, e.g. app.example.com; signup then asks for an address (optional)
 //	LIFECYCLE_SECRET           shared secret of /lifecycle/* (a product service's lifecycle.Client); unset serves none
+//	AUDIT_KEEP_MONTHS          months of history older than this many leave the databases of the tenants, once the product has
+//	                           them in its storage, see cells.KeepHistory (default 0 = all stay)
 //	TENANT_PURGE_INTERVAL_SECONDS  how often tenants past their deletion retention are marked deleted (default 3600, 0 = off)
 package main
 
@@ -245,6 +247,7 @@ func options() app.Options {
 				lc.Databases = w.cells
 				lc.DropAfter = time.Duration(secs) * time.Second
 			}
+			go w.cells.RunKeepHistory(context.Background(), env.Int("AUDIT_KEEP_MONTHS", 0))
 			if secs := env.Int("TENANT_PURGE_INTERVAL_SECONDS", 3600); secs > 0 {
 				go lc.RunPurge(context.Background(), time.Duration(secs)*time.Second)
 			}
