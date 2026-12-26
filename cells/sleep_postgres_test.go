@@ -165,6 +165,22 @@ func TestATenantThatNobodyUsesSleepsUntilSomebodyComes(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() { ended <- s.Run(ctx) }()
+	// It listens again after it lost the database.
+	listens := func() (pid int) {
+		_ = w.Pool.QueryRow(
+			t.Context(),
+			`SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN %'`,
+		).Scan(&pid)
+		return pid
+	}
+	require.Eventually(t, func() bool { return listens() > 0 }, 10*time.Second, 50*time.Millisecond)
+	first := listens()
+	_, err = w.Pool.Exec(t.Context(), `SELECT pg_terminate_backend($1)`, first)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		pid := listens()
+		return pid > 0 && pid != first
+	}, 30*time.Second, 50*time.Millisecond)
 	router := tenancy.NewRouterForRegistry(nil, tenants, w.store)
 	var all sync.WaitGroup
 	for range 5 {
