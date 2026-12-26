@@ -517,13 +517,32 @@ func (s *Sleeper) restore(ctx context.Context, cell *Cell, id uuid.UUID) error {
 	return cell.Upgrade(ctx, id)
 }
 
-// Run wakes tenants when a product asks for it, and puts idle ones to sleep once an hour, until ctx ends.
+// runAgain is how long Run waits when it has lost the database.
+const runAgain = 10 * time.Second
+
+// Run wakes tenants when a product asks for it, and puts idle ones to sleep once an hour, until ctx ends. Without the
+// database it tries again: who starts programs that end waits longer each time, and a tenant would sleep that long.
 func (s *Sleeper) Run(ctx context.Context) error {
 	for _, name := range []string{"pg_dump", "pg_restore"} {
 		if _, err := exec.LookPath(name); err != nil {
 			return err
 		}
 	}
+	for {
+		err := s.run(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		slog.Error("tenant-manager: the sleeper lost the database", standard.LogError, err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(runAgain):
+		}
+	}
+}
+
+func (s *Sleeper) run(ctx context.Context) error {
 	conn, err := s.Pool.Acquire(ctx)
 	if err != nil {
 		return err
