@@ -18,6 +18,7 @@ vào `tenancy.NewRouter`; sản phẩm không cần tenant (như waap) không d�
 | `cells` | chia DB tenant ra nhiều server Postgres, mỗi server là một cell: chọn cell cho tenant mới, migrate từng cell, chuyển tenant sang cell khác |
 | `provision` | tạo và xoá DB tenant, chạy migration (platform của metap, rồi của sản phẩm) |
 | `cmd/tenant-manager` | binary quản trị (một service metap, một DB) |
+| `accounts`, `cmd/accounts` | nơi mọi người đăng nhập trước khi chọn workspace, một service với DB riêng, xem "Đăng nhập rồi mới chọn workspace" |
 
 ## Cắm vào một sản phẩm
 
@@ -37,6 +38,7 @@ go run ./cmd/tenant-manager migrate-tenants   # đưa DB của mọi tenant đã
 go run ./cmd/tenant-manager limit-tenant <id>          # xem hoặc đổi giới hạn của một tenant
 go run ./cmd/tenant-manager move-tenant <id> <cell>    # chuyển một tenant sang cell khác, xem "Nhiều server"
 go run ./cmd/tenant-manager sleeper                    # cho tenant không ai dùng đi ngủ và đánh thức, xem "Tenant không ai dùng thì ngủ"
+go run ./cmd/tenant-manager index-members              # ghi lại ai là thành viên của workspace nào, xem "Đăng nhập rồi mới chọn workspace"
 ```
 
 DB mới nhận migration lúc được tạo. DB đã có chỉ nhận migration mới (của metap và của sản phẩm) khi chạy
@@ -149,7 +151,7 @@ go test -tags integration ./...    # cần hai server Postgres, role được CR
                                    # TEST_SECOND_DATABASE_URL), cùng pg_dump và pg_restore
 ```
 
-metap được ghim bằng `require github.com/metap-org/metap` trong `go.mod` (hiện là một commit đã merge sau `v1.2.0`, vì `cells.KeepHistory` cần `audit.DropArchived`; bản metap kế tiếp ra thì ghim lại bản đó), không cần checkout cạnh repo. Để thử một thay đổi trải qua cả hai repo, dùng `go.work` cục bộ (không commit): `go work init . ../metap` — Go sẽ dùng mã ở `../metap` thay cho bản đã ghim. Nâng phiên bản: `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
+metap được ghim bằng `require github.com/metap-org/metap` trong `go.mod` (hiện là một commit đã merge sau `v1.7.0`, vì `accounts` cần `app.Options.AccountsFor`; bản metap kế tiếp ra thì ghim lại bản đó), không cần checkout cạnh repo. Để thử một thay đổi trải qua cả hai repo, dùng `go.work` cục bộ (không commit): `go work init . ../metap` — Go sẽ dùng mã ở `../metap` thay cho bản đã ghim. Nâng phiên bản: `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
 
 ## Signup, resolve tenant, platform admin (bước 4 của roadmap 128)
 
@@ -167,6 +169,32 @@ tenant, qua pool `tenancy.Router.PoolFor` của chính tenant đó; không bao g
 Platform admin là **tài khoản trong DB của chính tenant-manager** (tenant `00000000-...`), có role `platform_admin`; tạo tài
 khoản đầu tiên bằng `BOOTSTRAP_FILE` như mọi service metap. Tenant admin cấp/thu hồi support grant và huỷ owner recovery
 ngay trong tenant của mình (đã có sẵn ở metap), nên không lặp lại ở đây.
+
+## Đăng nhập rồi mới chọn workspace
+
+`cmd/accounts` là service nơi mỗi người có **một** tài khoản cho mọi workspace. Địa chỉ của nó là địa chỉ gốc, ví dụ
+`https://app.example.com`, còn workspace ở `https://acme.app.example.com`. Người dùng đăng nhập ở đó (mật khẩu, Google,
+passkey, mã xác thực: đều của metap), thấy các workspace của mình, bấm vào một cái thì sang workspace đó và đã đăng nhập.
+
+- Workspace vẫn quyết định ai được vào: nó đổi mã lấy email đã chứng minh, rồi tìm **thành viên của chính nó**. Service
+  accounts chỉ nói người này là ai.
+- Route riêng: `POST /auth/signup` (gửi link mở tài khoản; câu trả lời giống nhau dù email đã có tài khoản hay chưa, tối đa 3
+  mail mỗi giờ cho một địa chỉ), `GET /me/account`, `GET /me/workspaces`, `POST /me/workspaces` (tối đa 5 workspace mới trong 24
+  giờ cho một người).
+- Danh sách lấy từ bảng `tm.tm_memberships` ở DB của tenant-manager. Workspace tự báo thành viên của nó sau mỗi thay đổi và
+  mỗi đêm (`tenancy.MemberDirectory` của metap, `lifecycle.Client` và `lifecycle.Service` đều có). Bảng này chỉ để hiện danh
+  sách, không mở cửa nào. Workspace có từ trước thì chạy `tenant-manager index-members` một lần.
+- Route `/lifecycle/tenants/{id}/members` và `/lifecycle/workspaces` nằm sau `LIFECYCLE_SECRET` như các route cũ.
+
+```bash
+go run ./cmd/accounts migrate up
+PUBLIC_APP_URL=https://app.example.com ACCOUNTS_CLIENT_SECRET=... TENANT_MANAGER_URL=http://tenant-manager:3000 \
+LIFECYCLE_SECRET=... JWKS_KEYS_DIR=/keys ACCOUNTS_PRODUCT_NAME=Podzone go run ./cmd/accounts
+```
+
+Mọi bản chạy song song dùng chung `JWKS_KEYS_DIR`. Đăng nhập bằng Google cần thêm `GOOGLE_CLIENT_ID` và
+`GOOGLE_CLIENT_SECRET`, địa chỉ quay về là `https://app.example.com/auth/with/google/callback`. Phía sản phẩm đặt
+`ACCOUNTS_URL`, `ACCOUNTS_INTERNAL_URL` và cùng `ACCOUNTS_CLIENT_SECRET`, xem CHANGELOG của metap.
 
 ## Đăng nhập theo Host
 

@@ -53,6 +53,8 @@ type Service struct {
 	// sweep). Both must be set; the zero value drops nothing, which is the default.
 	Databases Databases
 	DropAfter time.Duration
+	// Maker makes workspaces for people who are signed in (POST /workspaces). nil makes none.
+	Maker Maker
 }
 
 var _ tenancy.WorkspaceLifecycle = (*Service)(nil)

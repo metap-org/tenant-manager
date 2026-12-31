@@ -4,6 +4,17 @@ Theo [Semantic Versioning](https://semver.org/). Trước 1.0.0, một bản min
 
 ## [Unreleased]
 
+### Thêm
+
+- `cmd/accounts`: service nơi mọi người đăng nhập **trước**, rồi mới chọn workspace. Một tài khoản cho mọi workspace, có đăng
+  ký bằng email, danh sách workspace và tạo workspace mới. Cần DB riêng.
+- `lifecycle`: `ReportMembers`, `WorkspacesOf` và `Make` ở cả `Service` lẫn `Client`; route `PUT /lifecycle/tenants/{id}/members`,
+  `GET` và `POST /lifecycle/workspaces`.
+- `tenant-manager index-members`: lập danh sách thành viên của các workspace có từ trước. Chạy một lần sau `migrate up`.
+- `signup.Service.Make`: tạo workspace cho người đã đăng nhập, chủ của nó không có mật khẩu trong đó.
+- Migration `0008_memberships` (ba bảng mới). `registry.Grant` cho role của sản phẩm ghi hai bảng thành viên, nên chạy lại
+  `migrate-tenants` nếu dùng `TENANT_APP_ROLE`.
+
 ### Sửa
 
 - `tenant-manager sleeper` không thoát nữa khi mất database: nó thử lại sau 10 giây, nên tenant đang ngủ được đánh thức ngay khi
