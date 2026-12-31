@@ -15,6 +15,8 @@ Theo [Semantic Versioning](https://semver.org/). Trước 1.0.0, một bản min
 - `cmd/accounts` biết hỏi lại "có đúng là bạn không" trước khi xoá workspace: cần metap từ `cec6c13` (metap #256).
 - `cmd/accounts` chịu được nhiều người đăng nhập cùng lúc: cần metap từ `0470426` (metap #258), bản trước đó hết bộ nhớ khi 20
   người vào cùng lúc với 256 MB.
+- Ghim metap `v1.8.0`, bản đầu tiên có đủ những gì hai mục trên cần. Bản này cũng giới hạn thư mời của admin một phạm vi
+  (`INVITES_PER_ADMIN`, `INVITES_PER_ADDRESS`).
 - Migration `0008_memberships` (ba bảng mới). `registry.Grant` cho role của sản phẩm ghi hai bảng thành viên, nên chạy lại
   `migrate-tenants` nếu dùng `TENANT_APP_ROLE`.
 

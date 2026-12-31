@@ -153,7 +153,7 @@ go test -tags integration ./...    # cần hai server Postgres, role được CR
                                    # TEST_SECOND_DATABASE_URL), cùng pg_dump và pg_restore
 ```
 
-metap được ghim bằng `require github.com/metap-org/metap` trong `go.mod` (hiện là một commit đã merge sau `v1.7.0`, vì `accounts` cần `app.Options.AccountsFor`; bản metap kế tiếp ra thì ghim lại bản đó), không cần checkout cạnh repo. Để thử một thay đổi trải qua cả hai repo, dùng `go.work` cục bộ (không commit): `go work init . ../metap` — Go sẽ dùng mã ở `../metap` thay cho bản đã ghim. Nâng phiên bản: `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
+metap được ghim bằng `require github.com/metap-org/metap` trong `go.mod` (hiện là `v1.8.0`), không cần checkout cạnh repo. Để thử một thay đổi trải qua cả hai repo, dùng `go.work` cục bộ (không commit): `go work init . ../metap` — Go sẽ dùng mã ở `../metap` thay cho bản đã ghim. Nâng phiên bản: `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
 
 ## Signup, resolve tenant, platform admin (bước 4 của roadmap 128)
 
