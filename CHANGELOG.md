@@ -12,6 +12,7 @@ Theo [Semantic Versioning](https://semver.org/). Trước 1.0.0, một bản min
   `GET` và `POST /lifecycle/workspaces`.
 - `tenant-manager index-members`: lập danh sách thành viên của các workspace có từ trước. Chạy một lần sau `migrate up`.
 - `signup.Service.Make`: tạo workspace cho người đã đăng nhập, chủ của nó không có mật khẩu trong đó.
+- `cmd/accounts` biết hỏi lại "có đúng là bạn không" trước khi xoá workspace: cần metap từ `cec6c13` (metap #256).
 - Migration `0008_memberships` (ba bảng mới). `registry.Grant` cho role của sản phẩm ghi hai bảng thành viên, nên chạy lại
   `migrate-tenants` nếu dùng `TENANT_APP_ROLE`.
 
