@@ -12,6 +12,8 @@
 // `tenant-manager sleeper` runs next to the service, puts tenants that nobody uses into the storage and brings them back, see
 // cells.Sleeper. `tenant-manager wake-tenant <id>` brings one back by hand.
 //
+// `tenant-manager index-members` fills the list of who is a member of which workspace, see indexMembers.
+//
 // Environment (besides metap's own: DATABASE_URL, JWKS_KEYS_DIR, ...):
 //
 //	TENANT_ADMIN_DATABASE_URL  a role that may CREATE and DROP DATABASE on the tenant server
@@ -71,6 +73,7 @@ import (
 	tenantmanager "github.com/metap-org/tenant-manager"
 	"github.com/metap-org/tenant-manager/cells"
 	"github.com/metap-org/tenant-manager/dsn"
+	"github.com/metap-org/tenant-manager/entities"
 	"github.com/metap-org/tenant-manager/lifecycle"
 	"github.com/metap-org/tenant-manager/migrations"
 	"github.com/metap-org/tenant-manager/platform"
@@ -87,7 +90,14 @@ func main() {
 	config.MustLoadFileFromEnv()
 	if len(os.Args) > 1 &&
 		slices.Contains(
-			[]string{"migrate-tenants", "move-tenant", "limit-tenant", "sleeper", "wake-tenant"},
+			[]string{
+				"migrate-tenants",
+				"move-tenant",
+				"limit-tenant",
+				"sleeper",
+				"wake-tenant",
+				"index-members",
+			},
 			os.Args[1],
 		) {
 		if err := command(os.Args[1], os.Args[2:]); err != nil {
@@ -134,6 +144,69 @@ func moveTenant(ctx context.Context, all *cells.Cells, args []string, out io.Wri
 		return all.Cancel(ctx, id)
 	}
 	return all.Move(ctx, id, args[1], func(line string) { fmt.Fprintln(out, line) })
+}
+
+// indexMembers asks each open workspace who its members are, for the list of workspaces of a person. A workspace reports
+// changes itself, so this is for those from before it did. One that fails does not stop the others.
+func indexMembers(ctx context.Context, pool *pgxpool.Pool, store *dsn.Store, out io.Writer) error {
+	tenants := registry.New(pool)
+	router := tenancy.NewRouterForRegistry(pool, tenants, store)
+	directory := &lifecycle.Service{Pool: pool}
+	all, err := tenants.List(ctx)
+	if err != nil {
+		return err
+	}
+	done, failed := 0, 0
+	for _, t := range all {
+		if t.Status != tenancy.StatusActive {
+			continue
+		}
+		if err := indexOne(ctx, router, directory, t.ID); err != nil {
+			failed++
+			fmt.Fprintf(out, "%s failed: %v\n", t.ID, err)
+			continue
+		}
+		done++
+	}
+	fmt.Fprintf(out, "%d indexed, %d failed\n", done, failed)
+	var asleep int
+	if err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM %s WHERE deleted = false AND coalesce(%q, '') <> ''`,
+		entities.TableName, entities.FieldSleep)).
+		Scan(&asleep); err != nil {
+		return err
+	}
+	if asleep > 0 {
+		fmt.Fprintf(
+			out,
+			"%d sleep and were left out: wake them with wake-tenant and run this again\n",
+			asleep,
+		)
+	}
+	if failed > 0 {
+		return errors.New("not every workspace was indexed, run it again")
+	}
+	return nil
+}
+
+func indexOne(
+	ctx context.Context,
+	router *tenancy.Router,
+	directory *lifecycle.Service,
+	id uuid.UUID,
+) error {
+	pool, err := router.PoolFor(ctx, id)
+	if err != nil {
+		return err
+	}
+	var at time.Time
+	if err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		return err
+	}
+	people, err := identity.People(ctx, pool)
+	if err != nil {
+		return err
+	}
+	return directory.ReportMembers(ctx, id, at, people)
 }
 
 // limitTenant is `limit-tenant <id> [name=number]...`. Without a number the tenant has the limit of everybody again.
@@ -201,7 +274,7 @@ func command(name string, args []string) error {
 	if name == "limit-tenant" {
 		return limitTenant(ctx, registry.New(pool), args, os.Stdout)
 	}
-	all, _, err := openCells(ctx, pool)
+	all, store, err := openCells(ctx, pool)
 	if err != nil {
 		return err
 	}
@@ -209,6 +282,8 @@ func command(name string, args []string) error {
 	switch name {
 	case "move-tenant":
 		return moveTenant(ctx, all, args, os.Stdout)
+	case "index-members":
+		return indexMembers(ctx, pool, store, os.Stdout)
 	case "sleeper", "wake-tenant":
 		return sleeping(ctx, all, name, args)
 	}
@@ -270,13 +345,15 @@ func options() app.Options {
 			if secs := env.Int("TENANT_PURGE_INTERVAL_SECONDS", 3600); secs > 0 {
 				go lc.RunPurge(context.Background(), time.Duration(secs)*time.Second)
 			}
-			tenantmanager.Routes(&signup.Service{
+			signups := &signup.Service{
 				Pool:        state.Pool,
 				Provisioner: w.cells,
 				TenantPool:  w.router.PoolFor,
 				Mailer:      state.Mailer,
 				BaseDomain:  baseDomain,
-			},
+			}
+			lc.Maker = signups
+			tenantmanager.Routes(signups,
 				resolve.New(state.Pool), lc, os.Getenv("LIFECYCLE_SECRET"))(r, state)
 		},
 	}

@@ -9,23 +9,30 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/auth/identity"
 	"github.com/metap-org/metap/pkg/auth/mail"
 	"github.com/metap-org/metap/pkg/auth/workspace"
 	"github.com/metap-org/metap/pkg/kit/standard"
 
 	"github.com/metap-org/tenant-manager/entities"
+	"github.com/metap-org/tenant-manager/lifecycle"
 )
 
 // ErrNameTaken: another tenant has this name.
 var ErrNameTaken = errors.New("a workspace with this name already exists")
+
+// ErrTooMany: this person made MaxMadePerDay workspaces in the last 24 hours.
+var ErrTooMany = errors.New("too many new workspaces today")
 
 // ErrInvalidName: the workspace name is empty or too long.
 var ErrInvalidName = errors.New("a workspace name of 1-200 characters is required")
@@ -109,6 +116,130 @@ func (s *Service) Request(ctx context.Context, reg Registration) error {
 	return nil
 }
 
+// MaxMadePerDay is how many workspaces a person makes in 24 hours.
+const MaxMadePerDay = 5
+
+// Make makes a workspace for somebody who is signed in, so their address is proven. They have no password in it: they
+// come in through the accounts service.
+func (s *Service) Make(
+	ctx context.Context,
+	in lifecycle.NewWorkspace,
+) (*lifecycle.Workspace, error) {
+	email, err := identity.NormalizeEmail(in.Email)
+	if err != nil {
+		return nil, Refusal(err)
+	}
+	email = strings.ToLower(email) // it is what counts and locks go by
+	name := strings.TrimSpace(in.Name)
+	if name == "" || len(name) > 200 {
+		return nil, Refusal(ErrInvalidName)
+	}
+	host, err := hostname(in.Address, s.BaseDomain)
+	if err != nil {
+		return nil, Refusal(err)
+	}
+	id := uuid.New()
+	if err := s.countMade(ctx, id, email); err != nil {
+		return nil, Refusal(err)
+	}
+	made, err := s.buildAs(ctx, id, &Pending{
+		Email:       email,
+		TenantName:  name,
+		DisplayName: strings.TrimSpace(in.DisplayName),
+		Hostname:    host,
+	})
+	if err != nil {
+		if _, uncounted := s.Pool.Exec(context.WithoutCancel(ctx),
+			`DELETE FROM "tm"."tm_workspace_makers" WHERE tenant_id = $1`, id); uncounted != nil {
+			slog.Error("signup: a workspace that was not made counts", standard.LogError, uncounted)
+		}
+		return nil, Refusal(err)
+	}
+	return &lifecycle.Workspace{
+		TenantID: made.TenantID,
+		Name:     name,
+		Hostname: host,
+		State:    identity.StatusActive,
+	}, nil
+}
+
+// countMade notes that email makes tenant, or refuses. Two requests of one person take turns.
+func (s *Service) countMade(ctx context.Context, tenant uuid.UUID, email string) error {
+	now := s.now()
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(
+			ctx,
+			`SELECT pg_advisory_xact_lock(hashtextextended('tm.make ' || $1, 0))`,
+			email,
+		); err != nil {
+			return err
+		}
+		var made int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM "tm"."tm_workspace_makers"
+			WHERE email = $1 AND created_at > $2`, email, now.Add(-24*time.Hour)).Scan(&made); err != nil {
+			return err
+		}
+		if made >= MaxMadePerDay {
+			return ErrTooMany
+		}
+		_, err := tx.Exec(
+			ctx,
+			`INSERT INTO "tm"."tm_workspace_makers" (tenant_id, email, created_at)
+			VALUES ($1, $2, $3)`,
+			tenant,
+			email,
+			now,
+		)
+		return err
+	})
+}
+
+// index puts the first admin into the list of members, before the workspace has reported any.
+func (s *Service) index(ctx context.Context, pool *pgxpool.Pool, tenant uuid.UUID, email string) {
+	var at time.Time
+	err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at)
+	if err == nil {
+		err = (&lifecycle.Service{Pool: s.Pool}).ReportMembers(ctx, tenant, at,
+			map[string]string{email: identity.StatusActive})
+	}
+	if err != nil {
+		// The workspace is there, and reports its members itself later.
+		slog.ErrorContext(
+			ctx,
+			"signup: listing the workspace for its owner",
+			standard.LogError,
+			err,
+		)
+	}
+}
+
+// Refusal is err as a caller of the API reads it. An error of the service itself stays what it is.
+func Refusal(err error) error {
+	switch {
+	case errors.Is(err, ErrNameTaken):
+		return action.Conflict(CodeNameTaken, err.Error())
+	case errors.Is(err, ErrAddressTaken):
+		return action.Conflict(CodeAddressTaken, err.Error())
+	case errors.Is(err, ErrTooMany):
+		return action.NewError(http.StatusTooManyRequests, CodeTooMany, err.Error())
+	case errors.Is(err, ErrInvalidAddress):
+		return action.NewError(http.StatusBadRequest, CodeAddressInvalid, err.Error())
+	case errors.Is(err, ErrInvalidName),
+		errors.Is(err, ErrNoAddresses),
+		errors.Is(err, identity.ErrInvalidEmail):
+		return action.BadRequest(err.Error())
+	}
+	return err
+}
+
+// Codes of the refusals of Make.
+const (
+	CodeNameTaken      = "workspace_name_taken"
+	CodeAddressTaken   = "workspace_address_taken"
+	CodeAddressInvalid = "workspace_address_invalid"
+	CodeTooMany        = "too_many_workspaces"
+)
+
 // Registered is the outcome of a confirmed signup.
 type Registered struct {
 	TenantID uuid.UUID
@@ -138,7 +269,10 @@ func (s *Service) Verify(ctx context.Context, token string) (*Registered, error)
 }
 
 func (s *Service) build(ctx context.Context, su *Pending) (*Registered, error) {
-	id := uuid.New()
+	return s.buildAs(ctx, uuid.New(), su)
+}
+
+func (s *Service) buildAs(ctx context.Context, id uuid.UUID, su *Pending) (*Registered, error) {
 	if err := s.insertTenant(ctx, id, su.TenantName, su.Hostname); err != nil {
 		return nil, err
 	}
@@ -178,6 +312,7 @@ func (s *Service) build(ctx context.Context, su *Pending) (*Registered, error) {
 	if err != nil {
 		return fail(err)
 	}
+	s.index(ctx, pool, id, m.Email)
 	return &Registered{
 		TenantID: id,
 		Database: database,

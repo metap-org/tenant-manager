@@ -18,6 +18,8 @@ const (
 	PathDeletion     = "/tenants/{id}/deletion"
 	PathCancel       = "/tenants/{id}/deletion/cancel"
 	PathHostname     = "/hostnames/{host}"
+	PathMembers      = "/tenants/{id}/members"
+	PathWorkspaces   = "/workspaces"
 	maxRetentionSecs = 366 * 24 * 3600
 )
 
@@ -27,6 +29,9 @@ const (
 //	POST /tenants/{id}/deletion        {"retentionSeconds":n}   204; 409 when no deletion can be scheduled
 //	POST /tenants/{id}/deletion/cancel 204; 409 when there is none to cancel
 //	GET  /hostnames/{host}             200 {"data":{"tenantId":...}}; 404 when no active tenant answers
+//	PUT  /tenants/{id}/members         {"at":time,"people":{email:state}} 204; an older report changes nothing
+//	GET  /workspaces?email=            200 {"data":[{tenantId,name,hostname,state}]}, the open workspaces of a person
+//	POST /workspaces                   {email,displayName,name,address} 201 {"data":{...}}; email has to be proven
 //
 // Every request needs "Authorization: Bearer <secret>". The secret is the operator's own trust between
 // their backend services (the same services already hold access to every tenant's database); a tenant's
@@ -102,6 +107,7 @@ func Handler(s *Service, secret string) http.Handler {
 			map[string]any{"data": map[string]string{"tenantId": id.String()}},
 		)
 	})
+	s.members(mux)
 	return authenticated(secret, mux)
 }
 

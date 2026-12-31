@@ -12,7 +12,7 @@ exist, their state, and the one database each has. metap itself has no tenancy o
 It is itself a metap service (`app.Main`, one database, `SingleDatabase: true`). Its Go module requires a released
 `github.com/metap-org/metap` (pinned in `go.mod`, no `replace`); to try a change spanning both repos use a local, uncommitted
 `go work init . ../metap`. Upgrade with `go get github.com/metap-org/metap@vX.Y.Z && go mod tidy`.
-Until the release after v1.2.0 it is pinned to a merged commit of metap, for `audit.DropArchived`. Go back to a release then.
+Until the release after v1.7.0 it is pinned to a merged commit of metap, for `app.Options.AccountsFor`. Go back to a release then.
 
 ## Layout
 
@@ -25,6 +25,9 @@ Until the release after v1.2.0 it is pinned to a merged commit of metap, for `au
 - `cells/` one `provision.Provisioner` for each server with tenant databases: places new tenants, migrates cell by cell,
   moves a tenant (`move-tenant`). `tm.tenants.cell` says where a tenant is, empty is `default`.
 - `provision/` creates and drops a tenant database, migrates it (metap platform migrations, then a product's).
+- `accounts/` + `cmd/accounts` a second metap service with a database of its own: people sign in there once, then choose a
+  workspace. It says who somebody is; the workspace decides whether they may enter. `lifecycle/members.go` has the list of
+  who is where (`tm.tm_memberships`), which only fills the page and opens nothing.
 - `actions.go` the provision action. `cmd/tenant-manager` the binary. `migrations/` this service's own tables
   (`go run ./cmd/tenant-manager migrate generate <name>`).
 
