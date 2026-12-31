@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	dbmigrate "github.com/metap-org/metap/pkg/db/migrate"
@@ -164,6 +165,8 @@ func TestATenantThatNobodyUsesSleepsUntilSomebodyComes(t *testing.T) {
 	// The product asks as soon as somebody comes, and several may.
 	ctx, stop := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
+	measures := prometheus.NewRegistry()
+	s.Measures = cells.NewSleeperMeasures(measures)
 	go func() { ended <- s.Run(ctx) }()
 	// It listens again after it lost the database.
 	listens := func() (pid int) {
@@ -196,6 +199,18 @@ func TestATenantThatNobodyUsesSleepsUntilSomebodyComes(t *testing.T) {
 		})
 	}
 	all.Wait()
+	require.Eventually(t, func() bool {
+		families, err := measures.Gather()
+		if err != nil {
+			return false
+		}
+		for _, f := range families {
+			if f.GetName() == "tenant_manager_wake_duration_seconds" {
+				return f.GetMetric()[0].GetHistogram().GetSampleCount() == 1
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "five asked, and it woke up once")
 	stop()
 	require.ErrorIs(t, <-ended, context.Canceled)
 	require.Empty(t, w.sleepOf(t, id))

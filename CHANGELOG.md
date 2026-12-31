@@ -18,6 +18,9 @@ Theo [Semantic Versioning](https://semver.org/). Trước 1.0.0, một bản min
 - Migration `0008_memberships` (ba bảng mới). `registry.Grant` cho role của sản phẩm ghi hai bảng thành viên, nên chạy lại
   `migrate-tenants` nếu dùng `TENANT_APP_ROLE`.
 
+- `tenant-manager sleeper` có `/metrics`, `/health` và `/ready` ở cổng `INTERNAL_PORT` (không đặt thì như cũ, không mở cổng nào):
+  bao nhiêu tenant đã ngủ, thức dậy mất bao lâu, bao nhiêu lần hỏng, vòng dọn cuối cùng lúc nào.
+
 ### Sửa
 
 - `tenant-manager sleeper` không thoát nữa khi mất database: nó thử lại sau 10 giây, nên tenant đang ngủ được đánh thức ngay khi

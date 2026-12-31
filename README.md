@@ -125,6 +125,8 @@ Tenant đang ngủ không nằm trong `registry.List`, nên việc chạy nền 
 
 - Sản phẩm phải dùng `registry` của bản này. Bản cũ hơn sẽ mở một database không còn. Muốn quay về bản cũ thì
   `tenant-manager wake-tenant <id>` từng tenant có `sleep` khác trống.
+- Đặt `INTERNAL_PORT` thì `sleeper` có `/metrics` ở cổng đó: `tenant_manager_tenants_slept_total`, `tenant_manager_wake_duration_seconds`,
+  `tenant_manager_wakes_failed_total`, `tenant_manager_sleep_rounds_failed_total`, `tenant_manager_sleep_round_timestamp_seconds`.
 - `sleeper` cần `pg_dump` và `pg_restore` **đúng bản lớn** của server, và kho file của sản phẩm (`S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`,
   `S3_ACCESS_KEY`, `S3_SECRET_KEY`). `TENANT_SLEEP_AFTER_DAYS` mặc định 0 là không cho ai ngủ, nhưng vẫn đánh thức.
 - Bản sao lưu database hằng ngày không có tenant đang ngủ: hãy sao lưu cả kho file.
