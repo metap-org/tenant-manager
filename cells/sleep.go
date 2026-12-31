@@ -65,6 +65,8 @@ type Sleeper struct {
 	Idle time.Duration
 	// MaxBytes is the largest database that sleeps. Somebody waits while it comes back.
 	MaxBytes int64
+	// Measures, if set, counts what happens.
+	Measures *SleeperMeasures
 }
 
 // SleepIdle puts the tenants to sleep that nobody used for Idle, and returns how many. One that fails stays awake
@@ -566,6 +568,7 @@ func (s *Sleeper) run(ctx context.Context) error {
 					err,
 				)
 			}
+			s.Measures.rounds(slept, err, ctx.Err() != nil)
 			if slept > 0 {
 				slog.Info("tenant-manager: tenants went to sleep", "tenants", slept)
 			}
@@ -621,6 +624,7 @@ func (s *Sleeper) wake(ctx context.Context, id uuid.UUID) {
 	switch {
 	case errors.Is(err, ErrBusy):
 	case err != nil:
+		s.Measures.wakeFailed()
 		slog.Error(
 			"tenant-manager: a tenant does not wake up",
 			"tenant_id",
@@ -629,6 +633,7 @@ func (s *Sleeper) wake(ctx context.Context, id uuid.UUID) {
 			err,
 		)
 	default:
+		s.Measures.woke(time.Since(started))
 		slog.Info(
 			"tenant-manager: a tenant woke up",
 			"tenant_id",

@@ -45,6 +45,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
@@ -59,16 +60,20 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/metap-org/metap/pkg/action"
 	"github.com/metap-org/metap/pkg/app"
 	"github.com/metap-org/metap/pkg/auth/identity"
 	"github.com/metap-org/metap/pkg/config"
 	dbmigrate "github.com/metap-org/metap/pkg/db/migrate"
+	"github.com/metap-org/metap/pkg/kit/httpx"
+	"github.com/metap-org/metap/pkg/kit/httpx/router"
 	"github.com/metap-org/metap/pkg/kit/standard"
 	"github.com/metap-org/metap/pkg/storage/s3store"
 	"github.com/metap-org/metap/pkg/tenancy"
 	"github.com/metap-org/metap/pkg/web"
+	"github.com/metap-org/metap/pkg/web/middleware"
 
 	tenantmanager "github.com/metap-org/tenant-manager"
 	"github.com/metap-org/tenant-manager/cells"
@@ -430,11 +435,7 @@ func sleeping(ctx context.Context, all *cells.Cells, name string, args []string)
 		MaxBytes: int64(env.Int("TENANT_SLEEP_MAX_MB", 200)) << 20,
 	}
 	if name == "sleeper" {
-		slog.Info("tenant-manager: the sleeper runs", "idle", s.Idle.String())
-		if err := s.Run(ctx); !errors.Is(err, context.Canceled) {
-			return err
-		}
-		return nil
+		return runSleeper(ctx, s, os.Getenv("INTERNAL_PORT"))
 	}
 	if len(args) != 1 {
 		return errors.New("usage: tenant-manager wake-tenant <id>")
@@ -444,4 +445,33 @@ func sleeping(ctx context.Context, all *cells.Cells, name string, args []string)
 		return err
 	}
 	return s.WakeUp(ctx, id)
+}
+
+// runSleeper runs s until ctx ends. With a port, /metrics, /health and /ready are there: this program has no other address.
+func runSleeper(ctx context.Context, s *cells.Sleeper, port string) error {
+	slog.Info("tenant-manager: the sleeper runs", "idle", s.Idle.String())
+	group, ctx := errgroup.WithContext(ctx)
+	if port != "" && port != "0" {
+		metrics := middleware.NewMetricsRegistry()
+		s.Measures = cells.NewSleeperMeasures(metrics.Registry)
+		metrics.Watch(ctx, 15*time.Second, map[string]func(context.Context) error{
+			"database": s.Pool.Ping,
+		})
+		mux := router.New()
+		mux.Handle("GET /metrics", metrics.Handler())
+		well := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }
+		// It tries again by itself when the database is away, so a new start would not help.
+		mux.HandleFunc("GET /health", well)
+		mux.HandleFunc("GET /ready", well)
+		group.Go(func() error {
+			return httpx.ServeContext(
+				ctx, httpx.NewServer(":"+port, mux), httpx.DefaultShutdownTimeout,
+			)
+		})
+	}
+	group.Go(func() error { return s.Run(ctx) })
+	if err := group.Wait(); !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
 }
