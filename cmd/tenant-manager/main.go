@@ -151,11 +151,12 @@ func moveTenant(ctx context.Context, all *cells.Cells, args []string, out io.Wri
 	return all.Move(ctx, id, args[1], func(line string) { fmt.Fprintln(out, line) })
 }
 
-// indexMembers asks each open workspace who its members are, for the list of workspaces of a person. A workspace reports
-// changes itself, so this is for those from before it did. One that fails does not stop the others.
+// indexMembers asks each workspace who its members are, for the list of workspaces of a person. A suspended one is there
+// too, as it can open again. A workspace reports changes itself, so this is for those from before it did. One that fails does not stop the others.
 func indexMembers(ctx context.Context, pool *pgxpool.Pool, store *dsn.Store, out io.Writer) error {
 	tenants := registry.New(pool)
 	router := tenancy.NewRouterForRegistry(pool, tenants, store)
+	router.KeepIdentityWithTenant()
 	directory := &lifecycle.Service{Pool: pool}
 	all, err := tenants.List(ctx)
 	if err != nil {
@@ -163,7 +164,7 @@ func indexMembers(ctx context.Context, pool *pgxpool.Pool, store *dsn.Store, out
 	}
 	done, failed := 0, 0
 	for _, t := range all {
-		if t.Status != tenancy.StatusActive {
+		if t.Status != tenancy.StatusActive && t.Status != tenancy.StatusSuspended {
 			continue
 		}
 		if err := indexOne(ctx, router, directory, t.ID); err != nil {
@@ -199,7 +200,7 @@ func indexOne(
 	directory *lifecycle.Service,
 	id uuid.UUID,
 ) error {
-	pool, err := router.PoolFor(ctx, id)
+	pool, err := router.IdentityPoolToReopen(ctx, id)
 	if err != nil {
 		return err
 	}

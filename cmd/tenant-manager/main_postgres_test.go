@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/metap-org/metap/pkg/testkit"
 
 	"github.com/metap-org/tenant-manager/entities"
+	"github.com/metap-org/tenant-manager/lifecycle"
 	"github.com/metap-org/tenant-manager/migrations"
 	"github.com/metap-org/tenant-manager/registry"
 )
@@ -199,4 +201,41 @@ func TestLimitTenant(t *testing.T) {
 		_, err := run(wrong)
 		require.Error(t, err, wrong)
 	}
+}
+
+func TestIndexMembersOfASuspendedWorkspace(t *testing.T) {
+	_, pool := bootTenantManager(t, "")
+	all, store, err := openCells(t.Context(), pool)
+	require.NoError(t, err)
+	t.Cleanup(all.Close)
+	for _, state := range []string{"active", "suspended", "deleted"} {
+		id := uuid.New()
+		_, err := pool.Exec(t.Context(), `INSERT INTO tm.tm_tenants (id, name, state) VALUES ($1, $2, $2)`, id, state)
+		require.NoError(t, err)
+		name, err := all.Provision(t.Context(), id)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, all.Drop(context.Background(), id)) })
+		own, err := pgxpool.New(t.Context(), strings.Replace(os.Getenv("TENANT_DSN_TEMPLATE"), "{database}", name, 1))
+		require.NoError(t, err)
+		_, err = own.Exec(t.Context(), `INSERT INTO meta_users (id, email, password_hash)
+			VALUES ($1, 'ann@example.com', 'x')`, uuid.New())
+		own.Close()
+		require.NoError(t, err)
+	}
+	var out strings.Builder
+	require.NoError(t, indexMembers(t.Context(), pool, store, &out))
+	assert.Equal(t, "2 indexed, 0 failed\n", out.String())
+	service := &lifecycle.Service{Pool: pool}
+	seen := func() (names []string) {
+		all, err := service.WorkspacesOf(t.Context(), "ann@example.com")
+		require.NoError(t, err)
+		for _, one := range all {
+			names = append(names, one.Name)
+		}
+		return names
+	}
+	assert.Equal(t, []string{"active"}, seen())
+	_, err = pool.Exec(t.Context(), `UPDATE tm.tm_tenants SET state = 'active' WHERE state = 'suspended'`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"active", "suspended"}, seen())
 }

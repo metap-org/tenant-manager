@@ -25,6 +25,8 @@ Theo [Semantic Versioning](https://semver.org/). Trước 1.0.0, một bản min
 
 ### Sửa
 
+- `tenant-manager index-members` tính cả workspace đang tạm đóng. Trước đây, mở lại một workspace như vậy thì thành viên của nó
+  không thấy nó trong danh sách cho tới đêm.
 - `tenant-manager sleeper` không thoát nữa khi mất database: nó thử lại sau 10 giây, nên tenant đang ngủ được đánh thức ngay khi
   database trở lại.
 
